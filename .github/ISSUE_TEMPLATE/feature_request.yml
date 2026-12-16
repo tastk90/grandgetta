@@ -15,10 +15,12 @@ body:
         a feature lands when a contributor builds it or the maintainer
         prioritizes it — a clear problem statement is what moves it up.
 
-        Check ROADMAP.md first: your request may already be planned for
-        1.1 (stable daily use), 1.2 (modular + standard API), 1.5
-        (manage 3x-ui/Marzban/Hiddify), 2.0 (smart agent with admin
-        approval + rollback), 2.5 (plugins), or 3.0 (multi-server).
+        Check ROADMAP.md first: 1.0.8 is stabilization/security (experimental,
+        unreleased, NO-GO until validation passes), 1.0.9 install/recovery,
+        1.1.0 storage/accounting proposals, 1.2.0 architecture, and larger
+        ideas (managing other panels, plugins, multi-server) are future and
+        community-driven. Your request may already be planned, or may belong
+        in Discussions as a design proposal first.
   - type: textarea
     id: problem
     attributes:
@@ -54,6 +56,11 @@ body:
         - Other
     validations:
       required: true
+  - type: textarea
+    id: cost
+    attributes:
+      label: Cost on a weak server
+      description: Expected binary-size, RAM, CPU, disk, and dependency cost. "Unknown" is an honest answer; an invented number is not. Must it work rootless / on shared hosting?
   - type: dropdown
     id: contribution
     attributes:
@@ -70,4 +77,6 @@ body:
         - label: I checked ROADMAP.md and existing issues; this is not already planned or reported.
           required: true
         - label: This request contains no secrets, real server IPs, or live subscription links.
+          required: true
+        - label: This is not a security vulnerability report (those go through GitHub private vulnerability reporting, per SECURITY.md).
           required: true

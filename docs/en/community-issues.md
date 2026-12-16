@@ -1,212 +1,318 @@
-# Open community issues after 1.0.6
+# Community issue drafts
 
-These are the real open work items after the 1.0.6 release, written so a
-contributor can pick one up without prior context. They follow the
-version plan: 1.1 stable daily use, 1.2 modular + standard API, 1.5
-manage other panels, 2.0 smart agent with admin approval + rollback, 2.5
-plugins, 3.0 multi-server.
+These are genuine open work items for Grandgetta, written so a contributor
+can pick one up without prior context. They are grounded in the current
+state of the project: **v1.0.7 is the public stable release; v1.0.8 is
+experimental, unreleased, and NO-GO** until its validation (including a
+continuous 24-hour soak of the exact candidate binary) and the remaining
+release gates in [RELEASE-POLICY.md](../../RELEASE-POLICY.md) pass.
+Open audit items **GG-04, GG-59, and GG-71** are still open and appear
+below as drafts 7–9.
 
-**Maintainer note:** the labels and GitHub issues below still need to be
-created on GitHub by the maintainer (the tooling used to prepare this
-file could not create them). Until then, this file is the canonical list:
-claim an item by opening an issue with the exact title below, or comment
-on the issue once it exists. Labels used: `good first issue`,
-`help wanted`, `architecture`, `testing`, `ui`.
+> **Status: drafts only — not published.** Nothing in this file has been
+> created as a GitHub issue yet, and no label below exists on GitHub
+> until the maintainer creates it. To claim an item, open an issue with
+> its exact title, copy the relevant section into it, and say you are
+> taking it. If the maintainer later publishes these as issues, this
+> file will link to them instead.
+
+Labels used: `good first issue`, `help wanted`, `documentation`,
+`testing`, `security`, `performance`, `architecture`. Difficulty is a
+rough guide for a first-time contributor to this codebase, not a promise
+about total effort. There is no bounty or payment promise attached to
+any item; contributors are credited in the README and release notes
+(see [CONTRIBUTING.md](../../CONTRIBUTING.md)).
 
 General rules for every item: no secrets, real server IPs, or live
 subscription links in reports; measured numbers only, with the machine
-described; fa/en/ru documentation stays in separate files, never mixed;
-`docs/index.html` (the exact DLN Liquid Circle UI) is not redesigned.
-Grandgetta is fully free forever including commercial use; there is no
-bounty or payment promise attached to any item — contributors are
-credited in the README and release notes.
+described — an unrun test is reported as not run, never as passed;
+fa/en/ru documentation stays in separate files, never mixed; the exact
+DLN Liquid Circle UI is not redesigned; the Rust and Go cores stay
+zero-dependency unless an issue with measured justification is approved
+first. Security vulnerabilities found along the way go through
+[SECURITY.md](../../SECURITY.md), never a public issue.
 
-## 1. Clean-VPS install matrix: Ubuntu and Debian, root and no-root
+---
 
-- **Labels:** `testing`, `help wanted`
-- **Scope:** Run `install.sh` from scratch on clean Ubuntu 22.04/24.04 and
-  Debian 11/12 images, in root mode and in no-root user mode, on the
-  weakest size available (ideally 512 MB RAM / 1 core). Record every
-  prompt, failure, and manual step. Fix installer bugs found, or file them
-  as separate bug reports with evidence. This is the core 1.1 gate.
-- **Acceptance:** A results table (OS × mode × pass/fail) added to the
-  test-matrix doc, with the exact commands used and panel health output
-  per cell; every failure either fixed in a PR or filed as a linked bug;
-  no cell claimed as passing without a run behind it.
+## 1. Clean-VM install matrix: Ubuntu/Debian, root and no-root
 
-## 2. ARM64 hardware test
+- **Labels:** `testing`, `help wanted` · **Difficulty:** medium
+- **Context:** Installer behavior is largely verified by local acceptance
+  tests and code reading. A from-scratch install on a clean virtual
+  machine — the thing a new user actually does — has not been run as a
+  recorded matrix, and the audit lists clean-VM install/upgrade testing
+  as unverified.
+- **Scope:** Install the latest stable (1.0.7) from scratch on clean
+  Ubuntu 22.04/24.04 and Debian 11/12 images, root mode and no-root user
+  mode, weakest size available (ideally 512 MB RAM / 1 core). Record
+  every prompt, failure, and manual step; check panel login, user
+  creation, checker run, and reboot survival where the VM allows it.
+  Fix installer bugs found, or file them as separate bug reports.
+- **Repro:** Not a bug repro — the deliverable is the run itself. Start
+  from a freshly created VM snapshot per cell; do not reuse a machine
+  that already has Grandgetta state.
+- **Acceptance:** A results table (OS × mode × pass/fail) in the
+  test-matrix doc with exact commands and panel health output per cell;
+  every failure fixed in a PR or filed as a linked bug; no cell claimed
+  passing without a run behind it; VM size and image named per cell.
 
-- **Labels:** `testing`, `help wanted`
-- **Scope:** 1.0.6 ships ARM64 release assets, but they need a run on real
-  ARM64 hardware (or a real ARM64 VPS, not emulation): install, panel
-  login, user creation, checker run, backup create/restore, update check.
-  Note CPU model, RAM, OS, and binary size/RSS from
-  `tests/benchmark.sh`.
-- **Acceptance:** A report with machine details and the commands above
-  passing, or bug reports for whatever fails; benchmark row for ARM64
-  added from measured output only.
+## 2. Real upgrade test: v1.0.7 install upgraded in place
 
-## 3. Checker: real Reality handshake
+- **Labels:** `testing`, `help wanted` · **Difficulty:** medium
+- **Context:** The updater has unit/acceptance coverage and rollback
+  logic, but an upgrade of a real, populated 1.0.7 install — existing
+  users, settings, generated configs, backups — to a newer build has
+  not been demonstrated end to end. Losing user state on upgrade is the
+  failure mode users cannot forgive.
+- **Scope:** On a disposable VM: install stable 1.0.7, create several
+  users with quotas/expiry, change settings, generate configs, take a
+  backup. Then upgrade in place (updater path and installer re-run
+  path) to the current development build, explicitly labelled
+  experimental. Verify users, tokens (hashed, still valid), settings,
+  configs, and accounting counters survive; verify rollback restores
+  the previous binary without touching user data.
+- **Repro:** Steps above are the repro harness; record exact versions
+  and commit of both binaries, with SHA256 of each.
+- **Acceptance:** A written report with before/after state checks
+  (redacted), upgrade and rollback both demonstrated or bugs filed with
+  evidence; no production server used; result recorded as experimental
+  evidence, not as a 1.0.8 release claim.
 
-- **Labels:** `help wanted`
-- **Scope:** The checker (`rust/src/helpers/checker.rs`) probes TCP/TLS/WS
-  today. Add a real Reality handshake check so a Reality config is only
-  reported working when the handshake actually completes. Zero
-  dependencies: native implementation or delegation to a present system
-  tool, fail-closed and honestly reported when neither is possible.
-- **Acceptance:** Unit tests with recorded fixtures (valid handshake,
-  wrong key/short-id, unreachable dest); checker output distinguishes
-  "handshake ok", "handshake failed", and "not checked" — never reports
-  ok for a probe it did not run; docs updated in en, with fa/ru follow-ups
-  listed.
+## 3. ARM64 verification on real hardware
 
-## 4. End-to-end Hysteria2 and WireGuard tests
+- **Labels:** `testing`, `help wanted` · **Difficulty:** easy–medium
+  (needs hardware access)
+- **Context:** ARM64 release assets are built and selected by the
+  installer, but a run on real ARM64 hardware is still listed as
+  unverified. Emulation does not count.
+- **Scope:** On a real ARM64 VPS or board: install stable, panel login,
+  user creation, checker run, backup create/restore, update check.
+  Record CPU model, RAM, OS, and `tests/benchmark.sh` output (binary
+  size, idle/peak RSS).
+- **Acceptance:** Report with machine details and each step passing, or
+  bug reports for whatever fails; ARM64 benchmark row added from
+  measured output only.
 
-- **Labels:** `testing`, `help wanted`
-- **Scope:** Prove the generated Hysteria2 and WireGuard configs work end
-  to end: generate from a local panel, connect a real client on loopback
-  or a test VPS, pass traffic, and confirm the checker agrees with
-  reality. Include the UDP-blocked failure case so the error message is
-  honest.
-- **Acceptance:** A repeatable script or documented procedure in `tests/`
-  (skipping cleanly when binaries are absent), plus a report of one real
-  run per protocol with versions; generated-config bugs found are fixed
-  or filed.
+## 4. Windows verification
 
-## 5. 24-hour soak test on a weak server
+- **Labels:** `testing`, `help wanted` · **Difficulty:** medium
+  (needs a Windows machine)
+- **Context:** A Windows service mode exists in the docs and install
+  modes, but current verification on a real Windows install is missing
+  from the audit evidence. Unverified platform support is a claim the
+  project does not want to make by accident.
+- **Scope:** On a clean Windows install (name the version): install as
+  documented, start the service, panel login, user creation, restart
+  survival, uninstall/removal behavior, and what happens on reboot.
+  Note every step where the docs and reality disagree.
+- **Acceptance:** Dated report with Windows version and exact commands;
+  docs corrected where they were wrong (en, with fa/ru follow-ups
+  listed), or the Windows mode explicitly marked unverified/experimental
+  in the docs if it cannot be made to work.
 
-- **Labels:** `testing`
-- **Scope:** Run the panel plus a core on a 512 MB / 1-core server (or a
-  cgroup-limited equivalent) for 24 hours with periodic checker,
-  autoheal, and user traffic. Track RSS over time, restarts, log growth,
-  and whether cron jobs (checker 15 min, autoheal 5 min, backup, update
-  check) behave. `tests/acceptance.sh` soak (`GG_SOAK_SECS`) is the short
-  version; this is the long one.
-- **Acceptance:** A soak report with start/end RSS, peak RSS, restart
-  count, and any leak or failure reproduced as a bug; results added to
-  the test-matrix doc. No "stable" claim without the 24 hours behind it.
+## 5. Full-stack test under a 128 MB cgroup limit
 
-## 6. Iran carrier measurements
+- **Labels:** `performance`, `testing`, `help wanted` ·
+  **Difficulty:** medium
+- **Context:** Grandgetta targets weak servers, and the release policy
+  states a 128 MB compatibility claim requires full-stack testing under
+  an enforced memory limit. Panel-only RSS numbers do not prove the
+  panel plus engine plus checker survive 128 MB together.
+- **Scope:** Run panel + engine (Xray or sing-box) + periodic checker
+  under `MemoryMax=128M` (systemd) or an equivalent cgroup limit, with
+  synthetic user traffic, for at least a few hours. Track peak memory,
+  OOM kills, restarts, and whether accounting/enforcement still work.
+  Compare 128 MB, 256 MB, and 512 MB if time allows.
+- **Repro:** Provide the exact unit/cgroup settings used so anyone can
+  repeat the run; a limit that is not enforced proves nothing.
+- **Acceptance:** Measured report (peak/average memory, OOM count,
+  failures) with machine and versions named; the 128 MB claim either
+  backed by this evidence or explicitly not made in docs/site.
 
-- **Labels:** `testing`, `help wanted`
-- **Scope:** Measure, from real Iranian networks (mobile carriers and
-  fixed-line), which generated configs connect, handshake latency, and
-  how carrier-aware ordering (`rust/src/carrier.rs`) performs versus the
-  original order. Measurements only — no user IPs, no subscription links,
-  no personal data in the report.
-- **Acceptance:** A dated table per carrier: config type, connect
-  success, latency range, sample count; ordering rules adjusted only
-  where the data supports it, with the data linked in the PR. Unknown or
-  unmeasured carriers stay in original order.
+## 6. DNS behavior verification by packet capture
 
-## 7. Screenshot set: fa/en, desktop and mobile
+- **Labels:** `security`, `testing`, `help wanted` ·
+  **Difficulty:** hard
+- **Context:** Privacy defaults are fail-closed by design and code
+  review, but the audit lists DNS packet-capture verification as not
+  done: nobody has captured traffic and proven that generated configs
+  do not leak DNS outside the intended path.
+- **Scope:** On an isolated test setup you own: generate configs from a
+  local panel, connect a real client, capture packets (`tcpdump`/
+  Wireshark) on the client side, and check where DNS queries actually
+  go for each config type tested — including failure cases (engine
+  down, config rejected). No third-party traffic, no real user data.
+- **Repro:** Document the capture setup (interfaces, filters, config
+  types, engine versions) so the result is repeatable; redact IPs in
+  anything published.
+- **Acceptance:** A report per config type tested: expected DNS path,
+  observed DNS path, capture evidence summarized (not raw dumps with
+  real addresses); any leak filed privately per SECURITY.md first if it
+  is a vulnerability, then fixed with a regression test where feasible;
+  untested config types listed as untested.
 
-- **Labels:** `ui`, `good first issue`
-- **Scope:** Capture a real screenshot set from a live panel (demo data
-  only, no real users/IPs): dashboard, users, settings/toggles,
-  subscription page — in Persian (RTL) and English, desktop and mobile
-  widths. Replace placeholder imagery in the READMEs.
-- **Acceptance:** Images committed under `assets/` with descriptive
-  names, referenced from the fa and en READMEs respectively (never
-  mixed), each showing demo data only; file sizes kept reasonable for
-  slow connections.
+## 7. GG-59: remove env-as-state from the Rust core (design + first step)
 
-## 8. Signed releases: minisign or cosign
+- **Labels:** `architecture`, `help wanted` · **Difficulty:** hard
+- **Context:** Open audit item GG-59: process environment is still used
+  as a state channel in parts of the Rust core. Current mitigations
+  (snapshots taken under lock) reduce the risk but do not remove the
+  root cause; a full removal is a large refactor that was deliberately
+  not rushed into 1.0.8.
+- **Scope:** First a design note: inventory every place env is read as
+  state (vs. legitimate one-time configuration at startup), the data
+  flow each one serves, and a typed replacement (explicit config/state
+  struct passed through). Then one small, behavior-preserving step
+  behind tests. No big-bang rewrite in one PR.
+- **Acceptance:** Design doc reviewed by the maintainer before code;
+  each step PR keeps `cargo test` and `tests/run-tests.sh` green, adds
+  regression tests for the touched path, and measurably shrinks the
+  env-as-state inventory; GG-59 stays open until the inventory is empty.
 
-- **Labels:** `architecture`, `help wanted`
-- **Scope:** Releases already carry SHA256SUMS and build-provenance
-  attestations. Add independent signing (minisign or cosign — propose
-  which, with reasoning about key custody and offline verification) and
-  teach `install.sh` / `update.rs` to verify the signature fail-closed
-  when present, without breaking existing installs.
-- **Acceptance:** Design agreed in the issue before code; signed release
-  assets; installer refuses a bad signature in a test; verification
-  instructions documented for users in en, fa/ru follow-ups listed. This
-  is a sensitive area: extra review applies.
+## 8. GG-71: Go core user management and traffic accounting parity
 
-## 9. Split helpers.rs further
+- **Labels:** `architecture`, `help wanted` · **Difficulty:** hard
+- **Context:** Open audit item GG-71 (mitigated): the Go core is
+  experimental and panel-only — health, toggles, static UI — and returns
+  explicit 501 for user management, traffic accounting, configs, and
+  carrier. It is not a security or feature equivalent of the Rust core
+  (see docs/en/rust-vs-go.md for measured size/RAM differences).
+- **Scope:** Either implement user management + accounting in Go with
+  the same on-disk format and fail-closed semantics as Rust, or make
+  the case — with evidence — that the Go core's scope should be
+  permanently narrowed and documented as such. Half-parity that looks
+  complete is the one unacceptable outcome.
+- **Acceptance:** If implementing: parity tests running the same
+  scenarios against both cores (create/edit/disable user, quota and
+  expiry enforcement, counter folding, corrupt-state handling), docs
+  updated, 501s removed only where parity is proven. If narrowing:
+  maintainer decision recorded, docs/installer wording made unambiguous.
 
-- **Labels:** `architecture`, `good first issue`
-- **Scope:** `rust/src/helpers.rs` is the largest file in the tree
-  (~3,300 lines) even after checker/backup were split out. Extract one
-  coherent module at a time (for example JSON, profiles, config
-  generation, guards) with behavior unchanged — the 1.2 modularization
-  groundwork. One module per PR.
-- **Acceptance:** `cargo test` and `tests/run-tests.sh` pass unchanged;
-  no behavior diff (same CLI output for the touched commands); each PR
-  moves one module and updates `ARCHITECTURE.md`'s module list.
+## 9. GG-04: cross-core access-control parity tests and installer guard
 
-## 10. Standard API design for 1.2
+- **Labels:** `security`, `testing` · **Difficulty:** medium
+- **Context:** Open audit item GG-04 (mitigated): the Go fallback was
+  incomplete and could be substituted silently. It is now labelled
+  experimental/panel-only, the installer only selects it with
+  `GAK_ALLOW_GO_CORE=1`, and CSRF/Host guards were brought closer to
+  Rust — but a two-core access-control test proving equivalent behavior
+  does not exist.
+- **Scope:** Write a test harness that runs the same access-control
+  scenarios against both cores: unauthenticated requests, wrong/expired
+  session, CSRF on state-changing routes, Host-header tricks
+  (including loopback lookalikes), non-loopback bind without a strong
+  token. Also test the installer refuses the Go core without the
+  explicit opt-in.
+- **Repro:** Each scenario is a scripted request with expected status;
+  a divergence between cores is the bug report.
+- **Acceptance:** Harness in `tests/` (skipping cleanly when a core
+  binary is absent, never silently passing), divergences fixed or filed,
+  results recorded; GG-04 remains open until parity is demonstrated,
+  not asserted.
 
-- **Labels:** `architecture`, `help wanted`
-- **Scope:** Design the standard, documented management API planned for
-  1.2: resource model (server, users, configs, health, settings), auth
-  (panel token vs scoped tokens), versioning, error format, and how an
-  external assistant or another panel talks to Grandgetta safely.
-  Design document first, implementation after agreement.
-- **Acceptance:** An RFC-style doc in `docs/en/` covering the points
-  above, with explicit non-goals and the approval/rollback rules for
-  sensitive operations; maintainer sign-off recorded in the issue before
-  implementation PRs start.
+## 10. Transaction journal for multi-file state changes (design)
 
-## 11. 3x-ui adapter research for 1.5
+- **Labels:** `architecture`, `security` · **Difficulty:** hard
+- **Context:** Several operations update more than one file (users,
+  settings, generated engine config). Individual writes are atomic
+  (temp file + rename + fsync), but a crash between files can still
+  leave state that is half-applied. The audit lists a transaction
+  journal as missing.
+- **Scope:** Design first: which operations are multi-file, what
+  "committed" means for each, journal format and location (must work
+  rootless and on shared hosting), recovery on startup, interaction
+  with backups and with the SQLite discussion (draft 15 — do not assume
+  its outcome). Prototype only after the design is agreed.
+- **Acceptance:** Design doc with crash-point analysis per operation
+  and a recovery test plan (kill -9 at each step); maintainer sign-off
+  recorded before implementation PRs.
 
-- **Labels:** `architecture`, `help wanted`
-- **Scope:** Research how Grandgetta would manage an existing 3x-ui
-  install (the 1.5 goal, before Marzban/Hiddify): its API/database
-  surface, auth model, what can be read safely (inbounds, clients,
-  traffic) versus written, upgrade/rollback risks, and license
-  considerations. Read-only research; no code that mutates a 3x-ui
-  install yet.
-- **Acceptance:** A research doc with a capability matrix (read/write per
-  resource), the safest integration route, open questions, and a
-  proposed first read-only milestone; claims backed by 3x-ui docs or a
-  test install, with versions named.
+## 11. Linux uninstall: clean removal that respects user data
 
-## 12. History charts in the panel
+- **Labels:** `help wanted`, `testing` · **Difficulty:** medium
+- **Context:** Install paths exist for root, no-root, and shared
+  hosting; a documented, tested uninstall does not. The audit lists
+  Linux uninstall as open. Operators who cannot cleanly remove a panel
+  rightly distrust installing it.
+- **Scope:** Design and implement uninstall for root and no-root modes:
+  stop/disable services, remove cron entries, binaries, and units;
+  ask (or flag) before deleting user data, settings, and backups, with
+  a keep-data default; never delete files Grandgetta did not create.
+  Shared-hosting mode documented separately if it differs.
+- **Repro:** Install on a disposable VM, populate state, uninstall,
+  then diff the filesystem against the pre-install snapshot.
+- **Acceptance:** Tested on a clean VM in both modes with the diff
+  shown; data-preservation choice demonstrated; docs updated (en, fa/ru
+  follow-ups listed); reinstall after uninstall works.
 
-- **Labels:** `ui`, `help wanted`
-- **Scope:** The panel shows live stats from `/proc`; add lightweight
-  history (RAM, CPU load, traffic per user where available) with storage
-  that fits weak servers: bounded ring buffer or small append file, no
-  database, no chart library dependency. Respect the exact DLN Liquid
-  Circle UI direction; do not redesign `docs/index.html`.
-- **Acceptance:** History survives panel restart, storage is capped and
-  documented, overhead measured with `tests/benchmark.sh` on a weak
-  profile; fa/en labels both correct (separate language files).
+## 12. Russian translation refresh
 
-## 13. Multi-server design (3.0 groundwork)
+- **Labels:** `documentation`, `good first issue`, `help wanted` ·
+  **Difficulty:** easy–medium (needs Russian)
+- **Context:** Russian documentation exists (README.ru_RU.md and
+  equivalents where present) but has not kept pace with the fa/en docs:
+  version numbers, install modes, and the 1.0.7-stable /
+  1.0.8-experimental status need checking page by page.
+- **Scope:** Compare the Russian files against current en/fa behavior:
+  fix stale versions and commands, translate missing sections you can
+  write correctly, and list what remains. Languages stay in separate
+  files, never mixed; code identifiers and commands stay unchanged.
+- **Acceptance:** Parity checklist (page × status) in the PR or issue;
+  every "done" cell verified against current behavior; remaining gaps
+  listed as follow-ups, not silently left.
 
-- **Labels:** `architecture`
-- **Scope:** Design unified multi-server management before any code: trust
-  model between a controller and managed nodes, what state lives where,
-  how approval + rollback (2.0) extends across servers, failure behavior
-  when a node is unreachable, and how this composes with managing other
-  panels (1.5). Design only.
-- **Acceptance:** A design doc with threat model, state ownership table,
-  and phased milestones that do not require rewriting the single-server
-  core; open questions listed explicitly instead of papered over.
+## 13. fa/en documentation parity and stale-version sweep
 
-## 14. fa/ru documentation parity audit
+- **Labels:** `documentation`, `good first issue` ·
+  **Difficulty:** easy
+- **Context:** Docs written around earlier releases still mention old
+  version numbers and plans in places. A reader who lands on a stale
+  page gets a wrong picture of what is stable (1.0.7) versus
+  experimental (1.0.8, unreleased, NO-GO).
+- **Scope:** Grep `docs/en/`, `docs/fa/`, and the READMEs for version
+  mentions and roadmap claims; fix what is stale, in the language you
+  write well, and list the other language's follow-ups in your PR. Do
+  not change behavior docs beyond making them match reality.
+- **Acceptance:** List of files checked in the PR; no page presents
+  1.0.8 as released or an old version as current; fa/en follow-ups
+  explicitly listed where only one language was fixed.
 
-- **Labels:** `good first issue`, `help wanted`
-- **Scope:** Compare `docs/fa/` and the Russian README against
-  `docs/en/` page by page: missing pages, stale instructions (old
-  version numbers, changed commands), and untranslated sections. Fix
-  what you can write correctly; list the rest. Languages stay in
-  separate files, never mixed.
-- **Acceptance:** A parity checklist (page × fa status × ru status)
-  committed or linked in the issue; every "done" cell verified against
-  current behavior; remaining gaps filed as follow-up issues.
+## 14. Signed releases: minisign or cosign (design proposal)
 
-## 15. Clippy warnings cleanup
+- **Labels:** `security`, `architecture`, `help wanted` ·
+  **Difficulty:** medium–hard
+- **Context:** Releases already carry `SHA256SUMS.txt` (mandatory
+  verification in installer/updater) and GitHub build-provenance
+  attestations. Independent signing would let users verify a release
+  without trusting the download channel alone. Key custody is the hard
+  part for a single-maintainer project, not the cryptography.
+- **Scope:** Propose minisign or cosign with reasoning: key generation
+  and storage, what happens if the key is lost or compromised,
+  offline verification for users, installer/updater behavior when a
+  signature is present, absent, or invalid (fail-closed), and how this
+  composes with existing attestations. Design agreed before code.
+- **Acceptance:** Design recorded in the issue with maintainer decision;
+  if adopted, signed assets plus a test proving the installer refuses a
+  bad signature; user verification docs in en, fa/ru follow-ups listed.
+  Sensitive area: extra review applies.
 
-- **Labels:** `good first issue`
-- **Scope:** Run `cargo clippy` on the Rust core and fix the warnings in
-  small, reviewable batches (one module or one warning class per PR).
-  Behavior must not change; where a warning points at a real bug, say so
-  and add a regression test. Note: clippy is a dev tool only — the core
-  keeps zero dependencies.
-- **Acceptance:** Warning count before/after in the PR description,
-  `cargo test` green, no `#[allow(...)]` added without a comment
-  explaining why the warning is wrong for this code.
+## 15. SQLite storage: run the ADR benchmark before deciding
+
+- **Labels:** `performance`, `architecture`, `help wanted` ·
+  **Difficulty:** medium–hard
+- **Context:** User/settings state is JSON files today (atomic rename,
+  file locking, hashed tokens). Whether SQLite would be better is an
+  open question, written up as a proposal in
+  [docs/en/sqlite-adr.md](sqlite-adr.md) — explicitly not a decision,
+  and not assumed superior. The zero-dependency rule means adopting it
+  needs measured justification.
+- **Scope:** Build the reproducible benchmark the ADR describes:
+  status-quo JSON vs. a rusqlite-bundled prototype vs. system SQLite,
+  on weak hardware profiles, measuring binary size, idle/peak RSS,
+  user-list and accounting-fold latency at 1/10/50/500 users, crash
+  consistency, and backup/restore behavior. Prototype code stays out
+  of the shipped core until a decision is recorded.
+- **Acceptance:** Benchmark script + raw results with machine, versions,
+  and commit named; numbers that were not measured reported as not
+  measured; a recommendation that follows from the data, including
+  "keep JSON" if that is what the data says.

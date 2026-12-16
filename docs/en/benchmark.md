@@ -6,6 +6,15 @@ time; anything the script could not measure on that machine is printed
 as "not measured" with the reason, never filled in from another
 machine, another version, or an estimate.
 
+Recorded results — with version/commit, binary hash, scope
+(panel/engine/full-stack), and PASS/FAIL/SKIP/BLOCKED/INTERRUPTED
+status, including failed and interrupted runs — live in the
+[validation handbook](validation-handbook.md). That handbook is the
+evidence record; this page explains how to produce new measurements.
+Public stable is v1.0.7; v1.0.8 measurements there are experimental
+and NO-GO for release, and its 24-hour soaks were still running (not
+passed) at last update.
+
 ## How to run
 
 ```bash
@@ -64,17 +73,23 @@ real thing and pastes the output with its environment line:
   from inside those networks.
 - 24h soak: the acceptance soak defaults to 60 seconds and reports
   its exact duration. It is not a 24-hour soak and must not be quoted
-  as one. A real 24h run (`GG_SOAK_SECS=86400`) on a weak server is
-  still outstanding.
+  as one. Three real 24h attempts were INTERRUPTED by host reboots
+  (not passes, never merged); two further runs on stable
+  infrastructure were RUNNING/unfinished at last update. See the
+  soak history in the [validation handbook](validation-handbook.md)
+  for exact start/end times — an unfinished soak is never a
+  successful soak.
 - Real protocol handshakes: Hysteria2, WireGuard, Reality and
   WebSocket+TLS are only claimed as working where a real client
   completed a real connection. Config generation, a TCP connect, or a
   checker "unverified" result is not proof of a working protocol, and
   this benchmark does not measure any of them.
 - Throughput under load, many-user behaviour, and weak-server
-  (128-512 MB) endurance: memory-cap acceptance checks run
-  `version`/`toggles` under a cap; they do not prove a full panel
-  plus core plus Tor stack fits or performs in that budget.
+  (128-512 MB) endurance: panel-only memory-cap tests at
+  128/256/512 MB PASS in CI under `systemd-run`, but that is the
+  panel alone. It does not prove a full panel plus core plus Tor
+  stack fits or performs in 128 MB, and no full-stack 128 MB claim
+  is made anywhere in this project.
 
 ## Roadmap honesty
 

@@ -1,5 +1,12 @@
 # Announcement drafts — DRAFT, NOT POSTED
 
+> **Superseded:** these drafts have been merged, updated with current
+> limitations (stable v1.0.7, v1.0.8 experimental NO-GO, GG-04/GG-59/
+> GG-71, soak interrupted/running, AI-assisted disclosure), and moved
+> to [launch-kit.md](launch-kit.md). Use that file. The text below is
+> kept only as history and must not be posted as-is — its version and
+> limitation statements are stale.
+
 **Status: DRAFT ONLY. Nothing in this file has been posted anywhere.**
 Every text below needs Kasra's explicit approval before posting, and the
 rules of each community must be re-checked at posting time (rules change;

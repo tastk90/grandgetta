@@ -2,151 +2,255 @@
 
 # Grandgetta
 
-<img src="assets/grandgetta.webp" alt="Grandgetta" width="220">
+<img src="assets/grandgetta.webp" alt="Grandgetta mascot" width="220">
 
-**A smart, fully free, multilayer proxy/VPN panel — built by Gak**
+**Control the chaos. Built for weak servers. Ready for hard networks.**
 
-[![Version](https://img.shields.io/badge/version-v1.0.6-blue)](VERSION)
-[![Free](https://img.shields.io/badge/free-for%20everyone-brightgreen)](LICENSE.md)
-[![Rust](https://img.shields.io/badge/core-Rust-orange)](rust/)
-[![Stars](https://img.shields.io/github/stars/tastk90/grandgetta?style=social)](https://github.com/tastk90/grandgetta/stargazers)
+A free, lightweight management layer for proxy/VPN servers — built by Gak.
 
-[Star on GitHub](https://github.com/tastk90/grandgetta) ·
-[Intro site](https://grandgetta.xmx.lat/) ·
-[Persian](README.fa_IR.md) · [Russian](README.ru_RU.md)
+[![Stable](https://img.shields.io/badge/stable-v1.0.7-blue)](STABLE_VERSION)
+[![License](https://img.shields.io/badge/license-GPL--3.0--or--later-green)](LICENSE.md)
+[![Core](https://img.shields.io/badge/core-Rust%2C%20zero%20dependencies-orange)](rust/Cargo.toml)
+
+[Website](https://grandgetta.xmx.lat/) ·
+[Releases](https://github.com/tastk90/grandgetta/releases) ·
+[Documentation](docs/README.md) ·
+[فارسی](README.fa_IR.md) · [Русский](README.ru_RU.md)
 
 </div>
 
-![Grandgetta dashboard](assets/screenshot.svg)
+Grandgetta installs, configures, checks, backs up, and repairs a
+proxy/VPN server for you. It is designed first for weak and no-root
+servers — the free or nearly-free machines people actually have — and
+for networks where filtering is aggressive and configs break often.
+The panel and agent logic are a single Rust binary with zero
+dependencies. The traffic itself is carried by established external
+engines (Xray and sing-box); Grandgetta is the management layer around
+them, not a new protocol.
 
-**Fully free for everyone** — personal and commercial use alike, no paid tier, no per-server fee, no user cap from us. Please keep the Gak credit / “Powered by Grandgetta”.
+It is fully free for everyone, personal and commercial use alike: no
+paid tier, no per-server fee, no user cap imposed by the project.
+Please keep the Gak credit / "Powered by Grandgetta" line so others
+can find it. That is a request, not an extra license condition.
 
-Grandgetta is a smart, lightweight, AI-friendly (rule-based, not autonomous) management layer for proxy/VPN servers — built for weak and no-root servers first. Today it runs its own Rust core panel; the long-term goal is managing other panels (3x-ui, Marzban, Hiddify) from one place instead of only competing as another panel (see ROADMAP.md — that part is future, not current). It is fully free forever, including commercial use: no paid tier, no per-server fee, no user cap with its own Rust core. The standalone Rust panel includes a Persian subscription page and server dashboard. The optional root installer can set up the GPL-3.0 3x-ui core underneath; see [LICENSE.md](LICENSE.md). Current version: **v1.0.6** (see [CHANGELOG.md](CHANGELOG.md) and [Releases](https://github.com/tastk90/grandgetta/releases)).
+## Project status
 
-## Highlights
+| Track | Version | State |
+|---|---|---|
+| Public stable | **v1.0.7** | The release to install. Recorded in [`STABLE_VERSION`](STABLE_VERSION); installer defaults and these docs point at it. |
+| Development | v1.0.8 | **Experimental and unreleased.** In validation, currently **NO-GO** for release: the continuous 24-hour soak of the candidate binary is unfinished, and open audit items (GG-04, GG-59, GG-71) remain. Do not treat anything described as 1.0.8 work as shipped. |
 
-- **Smart intake**: budget, country/carrier, users/volume, root access, RAM/CPU, clean IP, domain, personal vs selling, risk → automatic profile (economic / balanced / antifilter / selling / privacy) with estimated monthly cost and budget-cap warnings.
-- **Privacy profile**: encrypted inbounds only (Reality/TLS, Shadowsocks 2022, Hysteria2, WireGuard), plain-HTTP egress blocked, encrypted DNS only (DoH/DoT, plain 53 blocked), no-log by default (aggregate stats only, RAM logs + rotation; a root owner can re-enable logging), signed config hash so tampering is visible, optional ultra multi-layer mode (Tor / two-server). Honest limits in [docs/en/privacy.md](docs/en/privacy.md).
-- **Core selection**: sing-box lightweight default for nano/no-root servers (ports >1024), Xray only for the hardest anti-filter profile (XHTTP/Reality); auto-selected by server power.
-- **Protocols**: Reality, XHTTP, gRPC, Trojan, Shadowsocks 2022, Hysteria2, WireGuard, TUIC v5 (client export), MTProto, SOCKS5+HTTP proxy, encrypted DNS.
-- **Safe apply**: modular idempotent probe → plan → apply → verify → rollback, dry-run by default, snapshot before apply, auto-rollback on verify failure, irreversible steps need explicit confirmation, secrets never in plans/logs.
-- **Self-healing**: real checker + autoheal (DNS, SNI rotation, failover, load shedding), encrypted backup + one-command migration.
-- **Standalone Rust panel** with a responsive Persian subscription page, route search, protocol filters, and a live server dashboard. Root installations use the original Sanaei 3x-ui UI.
+See [RELEASE-POLICY.md](RELEASE-POLICY.md) for how versions are
+promoted, [CHANGELOG.md](CHANGELOG.md) for what changed in each
+release, and [AUDIT-v1.0.8.md](AUDIT-v1.0.8.md) for the current
+audit state, including what is still open.
+
+## What Grandgetta is — and is not
+
+**It is:**
+
+- A management layer: installer (root and no-root modes), panel,
+  user management with volume caps and expiry, subscription/config
+  generation, health checking, encrypted backup, and self-update
+  with rollback.
+- Rule-based automation ("smart intake"): budget, root access,
+  measured RAM/disk, carrier, and risk inputs select a profile
+  (economic / balanced / antifilter / selling / privacy) with
+  explicit, inspectable rules. Every feature is individually
+  toggleable.
+- Honest about verification: the checker reports only the probes it
+  actually ran, saved settings are reported as saved-not-applied
+  until a restart applies them, and unmeasured numbers are labelled
+  unmeasured.
+
+**It is not:**
+
+- A new proxy protocol, and not a fork that replaces Xray or
+  sing-box. If an engine cannot do something, Grandgetta says so
+  instead of faking it (see the sing-box accounting limit below).
+- An autonomous AI. "AI-friendly" means state and settings are plain
+  files and JSON that a human or an external assistant can read and
+  reason about; sensitive changes still need the operator.
+- A guarantee against filtering. No config survives every network,
+  a filtered server IP stays filtered until you front or move it,
+  and during a national-internet cutoff no foreign config works
+  without an in-country relay.
+- Nova. That is a separate project by the same author; this
+  repository is only Grandgetta.
+
+## How it works
+
+```text
+clients ──► Xray / sing-box (external engines, carry the traffic)
+                    ▲
+                    │ generated configs, counters, live user removal
+            Grandgetta Rust core (panel + CLI + agent logic)
+                    ▲
+        operator / cron (checker, autoheal, backup, update)
+```
+
+- **Rust core** (`rust/`, std-only, zero dependencies): panel HTTP
+  server, CLI subcommands (intake, plan, checker, config generation,
+  backup, carrier ordering, tunnels, update), toggle registry
+  (41 toggles), and the standalone user store. Small binary, tiny
+  RAM, builds offline once a Rust toolchain exists, and no
+  dependency tree to audit.
+- **Engines**: Xray and sing-box are external programs that
+  Grandgetta configures. Root installs can also set up the GPL-3.0
+  3x-ui panel core underneath; the standalone Rust panel serves its
+  own subscription/status pages. The panel UI design is the
+  maintainer's DLN Liquid Circle, kept verbatim — it is not
+  redesigned by contributors.
+- **Protocols** (engine permitting): VLESS + Reality, VLESS + XHTTP,
+  VLESS + WebSocket + TLS behind a CDN, Trojan, Shadowsocks 2022,
+  Hysteria2, WireGuard, TUIC v5 (client export), MTProto, SOCKS5/HTTP,
+  encrypted DNS. UDP protocols (Hysteria2, WireGuard, TUIC) cannot
+  work on NAT servers without UDP forwarding; use TCP configs there.
+  Full table: [docs/en/protocols.md](docs/en/protocols.md).
+- **Privacy profile** (`GAK_PRIVACY=1`): encrypted inbounds only,
+  plain-HTTP egress blocked, encrypted DNS only (plain port 53
+  blocked), no-log by default (aggregate counters only), signed
+  config hash, and an optional ultra multi-layer mode that chains
+  through Tor or a second server, fail-closed. Honest limits:
+  [docs/en/privacy.md](docs/en/privacy.md).
+- **Traffic accounting**: per-user counters are read from the
+  engine and folded into the user store; cap/expiry/disable is
+  enforced by removing the user from the running engine and
+  regenerating configs without them. This is fully verified on
+  Xray. **Known limitation:** official sing-box builds do not
+  include the `with_v2ray_api` build tag, so complete per-user
+  accounting on an official sing-box build is impossible;
+  Grandgetta detects this and refuses explicitly instead of
+  silently disabling quota enforcement. Use Xray, or a sing-box
+  build with `with_v2ray_api`, where accounting matters.
+- **Go fallback** (`go/`): an experimental, panel-only core kept for
+  environments where Go tooling is the practical option. It has no
+  user management and no traffic accounting (those routes return an
+  explicit 501), it is not a security or feature equivalent of the
+  Rust core, and the installer only falls back to it when the
+  operator explicitly sets `GAK_ALLOW_GO_CORE=1`. See
+  [docs/en/rust-vs-go.md](docs/en/rust-vs-go.md).
+
+Architecture in depth: [docs/en/architecture-handbook.md](docs/en/architecture-handbook.md)
+(and the shorter [ARCHITECTURE.md](ARCHITECTURE.md)).
+
+## Measured footprint
+
+Measurements, not marketing numbers. The figures below are from the
+**v1.0.8 candidate** (unreleased) unless stated otherwise; they
+describe the Grandgetta panel process only, on loopback, and say
+nothing about proxy throughput or behaviour on a filtering network.
+
+| Metric | Measured |
+|---|---|
+| Panel idle RSS | ~3.0–3.2 MB |
+| Panel peak RSS, 50 user records under load | 4,712 KB |
+| Candidate binary size | 1,213,944 bytes (sha256 `a2de19538810b85feecdcbea706ec0601e2ef57abadb1886fe1c0d2434482f74`) |
+| Rust test suite on the candidate | 115/115 tests passing; CI green on commit `a934f6c` |
+
+Methodology caveats: RSS is `VmRSS` from `/proc`, which counts
+shared pages in full per process; it is not a cgroup total. The
+engines are separate processes and use far more memory than the
+panel (in the same candidate measurements, Xray peaked around
+32–39 MB and sing-box around 56–59 MB). Grandgetta makes **no
+full-stack 128 MB claim**: panel + engine + optional Tor under an
+enforced 128 MB limit has not been proven, and
+[docs/en/benchmark.md](docs/en/benchmark.md) lists exactly what is
+and is not measured. Reproduce the numbers yourself with
+`bash tests/benchmark.sh`.
+
+## Install (stable v1.0.7)
+
+Requirements: a Linux server (Ubuntu 22.04/24.04 or Debian
+recommended), a public IP or NAT with forwarded TCP ports, and root
+for the full install. No-root mode uses ports above 1024 only.
+Details and honest limits: [docs/en/install.md](docs/en/install.md).
+
+Root install — read the dry-run plan before applying anything:
+
+```bash
+git clone https://github.com/tastk90/grandgetta.git
+cd grandgetta
+bash install.sh --dry-run   # plan only, changes nothing
+sudo bash install.sh
+```
+
+No-root install (free server, shared shell): plain
+`bash install.sh` switches to the user-space install by itself, or
+use the pinned one-liner:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/tastk90/grandgetta/v1.0.7/install.sh | bash
+```
+
+Everything then lives in `~/.gak-panel`, the panel listens on
+`http://127.0.0.1:12053`, and the client link is written to
+`~/.gak-panel/etc/client-link.txt`.
+
+After a root install, credentials are in
+`/root/gak-panel-summary.txt` (mode 600). Never paste that file —
+or any token, key, or subscription link — into chat, Git, or an
+issue. Verify the result with:
+
+```bash
+bash scripts/healthcheck.sh
+grandgetta checker
+```
 
 ## Documentation
 
-Categorized docs: [docs/README.md](docs/README.md) — install, panel, profiles, protocols, privacy, multilayer, IP shield, toggles, free servers, troubleshooting, agent guide.
+Start at the central index: [docs/README.md](docs/README.md).
+The most-used pages:
 
-## Install
+- Install: [docs/en/install.md](docs/en/install.md) ·
+  [فارسی](docs/fa/install.md)
+- Configuration and toggles: [docs/CONFIGURATION.md](docs/CONFIGURATION.md)
+- Protocols: [docs/en/protocols.md](docs/en/protocols.md)
+- Privacy: [docs/en/privacy.md](docs/en/privacy.md)
+- Troubleshooting: [docs/en/troubleshooting.md](docs/en/troubleshooting.md)
+- Architecture: [docs/en/architecture-handbook.md](docs/en/architecture-handbook.md)
+- Developing: [docs/en/developer-onboarding.md](docs/en/developer-onboarding.md)
+- Exact step-by-step guide for beginners and simple language
+  models: [docs/AI-GUIDE.md](docs/AI-GUIDE.md)
 
-```bash
-bash install.sh --dry-run   # show the plan first
-bash install.sh             # apply
-```
+## Contributing
 
-Full configuration reference: [docs/CONFIGURATION.md](docs/CONFIGURATION.md) · FAQ (fa): [docs/en/troubleshooting.md](docs/en/troubleshooting.md) · Risks & solutions: [docs/en/troubleshooting.md](docs/en/troubleshooting.md)
+Testing on real hardware, bug reports with evidence, documentation,
+translations, and small well-scoped PRs are all welcome; you do not
+need to write Rust to help. Start with
+[CONTRIBUTING.md](CONTRIBUTING.md) ([فارسی](CONTRIBUTING.fa.md)),
+[docs/en/developer-onboarding.md](docs/en/developer-onboarding.md),
+and the open-work list in
+[docs/en/community-issues.md](docs/en/community-issues.md).
+Every contributor is credited in the release notes of the version
+their work lands in.
 
-## Honest notes
+## Security
 
-- A single-server root owner can see user IP, destination IP/domain, and traffic time/volume; HTTPS content stays unreadable. Plain HTTP is readable/tamperable and cannot be auto-encrypted to the origin — the Privacy profile blocks it.
-- During a national-internet cutoff, no config works without an in-country relay; we never fake configs.
-- Secrets belong only on your server — never in Git, logs, or chat.
+Do not open a public issue for a vulnerability, and never post a
+secret, token, private key, real server IP, or live subscription
+link anywhere public. Follow [SECURITY.md](SECURITY.md): contact
+the maintainer privately through GitHub.
+
+Release binaries ship with `SHA256SUMS.txt` and GitHub
+build-provenance attestations; the installer and updater refuse
+downloads they cannot verify.
 
 ## License
 
-Fully free for everyone, personal and commercial alike. Grandgetta is licensed **GPL-3.0-or-later** ([LICENSE](LICENSE)); third-party components (3x-ui, Xray, sing-box, Tor, mtg, dnsproxy) keep their own licenses — see [LICENSE.md](LICENSE.md).
+Grandgetta is licensed **GPL-3.0-or-later** ([LICENSE](LICENSE)).
+Third-party components (3x-ui, Xray, sing-box, Tor, mtg, dnsproxy)
+keep their own licenses — see [LICENSE.md](LICENSE.md).
 
-## Ultra multi-layer + toggles
-With `GAK_ULTRA=tor|two-server|auto` traffic chains user → Grandgetta
-server (its owner sees the incoming IP, timing/volume and encrypted
-data; the destination is visible to the exit layer, not this server,
-and HTTPS content stays unreadable — a root owner can still re-enable
-logging, which the config hash/signature is there to expose) → Tor or a second, differently-owned server →
-destination. DNS follows the same chain. Health check + auto-failover
-between layer-2 options; fail-closed by default (layer 2 down = blocked,
-never a silent direct leak). Honest cost: slower. Per-user switch too.
-Every feature is individually toggleable (privacy, HTTP block, encrypted
-DNS, no-log, ultra, core auto/sing-box/xray, each protocol, padding, SNI
-rotation, random fingerprint, leak self-test, integrity hash, panic
-kill-switch, per-user cap, rate limit, encrypted backup, update
-rollback) via env/flag/UI switch — full table in
-[docs/CONFIGURATION.md](docs/CONFIGURATION.md).
-
-## IP shield — hide the origin IP
-
-| Toggle | Env | Default |
-|---|---|---|
-| cdn_fronting | GAK_CDN_FRONTING | on |
-| clean_ip_scan | GAK_CLEAN_IP_SCAN | on |
-| fragment | GAK_FRAGMENT | off |
-| backup_failover | GAK_BACKUP_FAILOVER | on |
-| ip_rotation | GAK_IP_ROTATION | off |
-
-Direct configs expose the server IP and a censor can block that IP. Put Cloudflare CDN (Worker or a custom domain on Cloudflare) in front: client configs contain only Cloudflare edge IPs, never the origin. Ship several clean edge IPs across ports 443/8443/2053/2083/2087 so one blocked edge does not kill the pack. A custom domain survives better than workers.dev. Fragment and SNI rotation fight SNI filtering, not IP blocking. When an IP/domain is burned, rotate via subscription update to a backup; never reinstall. Honestly: Cloudflare sees the origin IP.
-
----
-
- **Star Grandgetta:** https://github.com/tastk90/grandgetta
-## Rust core (fast, low RAM)
-
-The panel/agent core **and all helper scripts** are rewritten in **Rust**
-(`rust/`, zero dependencies, std only) for speed and low memory. The Rust
-binary is the default path everywhere (installer, cron checker, `gakctl.sh`);
-Python was removed from the repo entirely.
-Measured: **805 KB binary, panel RSS ~2.4 MB**; helpers vs Python on the
-same machine: `bootstrap --plan` 2.2 ms vs 101 ms, `probe` 3.7 ms vs 65 ms,
-`intake-full` 1.9 ms vs 57 ms (~30-55x faster, no interpreter startup).
-TLS handshakes and tar.gz/AES use system `openssl`/`tar` when present
-everything else is native.
-
-```bash
-cd rust && cargo build --release
-./target/release/grandgetta serve --port 8787 --root ../ui
-./target/release/grandgetta toggles --json
-./target/release/grandgetta intake --budget 0 --users 5 --goal personal
-./target/release/grandgetta plan --privacy --ultra auto
-./target/release/grandgetta cdn --uuid YOUR_UUID --host cdn.example.com
-./target/release/grandgetta check example.com:443
-./target/release/grandgetta bootstrap --plan        # inbound matrix (dry-run)
-./target/release/grandgetta checker --sub-file links.txt --json
-./target/release/grandgetta gen --sub-file links.txt --out-dir out/
-./target/release/grandgetta agent plan install
-./target/release/grandgetta backup create --encrypt
-./target/release/grandgetta probe                   # free-server profile
-```
-
-Exact guide for simple language models: [docs/AI-GUIDE.md](docs/AI-GUIDE.md). National-network notes are in the Persian docs.
-
-## Documentation
-
-- [Configuration reference](docs/CONFIGURATION.md)
-- [Exact guide for simple language models and beginners](docs/AI-GUIDE.md)
-- [Intro site](https://grandgetta.xmx.lat/) (GitHub Pages, `site/`, custom domain grandgetta.xmx.lat)
-- [Changelog](CHANGELOG.md) · [Releases](https://github.com/tastk90/grandgetta/releases)
-- [Contributing](CONTRIBUTING.md) · [License](LICENSE.md)
-
-## Brand story
+## Brand
 
 The name Grandgetta is inspired by Grundgetta, the grumpy guardian
-character from Sesame Street / the Muppets, with the spelling changed.
-Our Grandgetta is a grumpy guardian for your server: suspicious of
-every open port, unimpressed by weak passwords, and happiest when
-everything is encrypted, backed up and boring. The mascot artwork in
-this repository is original and independent. Grandgetta is not
-affiliated with, endorsed by, or connected to Sesame Workshop, the
-Muppets, or any of their owners, and no trademark is claimed over
-their names or characters.
-
-## Contributors
-
-Every contributor is credited here and in release notes. See [CONTRIBUTING.md](CONTRIBUTING.md) to join — code, docs, translations and testing all count.
-
-## Why / Story / Philosophy
-
-Control the chaos. Built for weak servers. Ready for hard networks.
-Grandgetta is the grumpy guardian for your server — guardian,
-strategist, rebel — fully free forever, fail-closed over false
-confidence, honest about what is verified and what is not.
-Full story, seven principles and enemies (Bloat, Fog, Leak, Break,
-Noise): [docs/BRAND.md](docs/BRAND.md). v1.0.6 is "The Stabilization
-Release".
+character from Sesame Street / the Muppets, with the spelling
+changed. Our Grandgetta is a grumpy guardian for your server:
+suspicious of every open port, unimpressed by weak passwords, and
+happiest when everything is encrypted, backed up, and boring. The
+mascot artwork in this repository is original and independent.
+Grandgetta is not affiliated with, endorsed by, or connected to
+Sesame Workshop, the Muppets, or any of their owners, and no
+trademark is claimed over their names or characters. The full
+story and principles are in [docs/BRAND.md](docs/BRAND.md).

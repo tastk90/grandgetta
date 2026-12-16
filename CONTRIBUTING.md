@@ -10,6 +10,21 @@ contributors are credited (see Recognition below).
 Project: https://github.com/tastk90/grandgetta
 Persian version of this guide: [CONTRIBUTING.fa.md](CONTRIBUTING.fa.md)
 
+Current status, stated plainly so you aim at the right target: the public
+stable release is **v1.0.7**. Version **1.0.8 is experimental and
+unreleased** — it is in validation and is **NO-GO** for release until its
+soak and remaining release gates pass (see [RELEASE-POLICY.md](RELEASE-POLICY.md)
+and [ROADMAP.md](ROADMAP.md)). Work against `main`/the development branch
+is welcome; do not describe 1.0.8 features as shipped.
+
+Grandgetta is currently a single-maintainer project. Decisions, review,
+and releases rest with the owner-maintainer (see
+[GOVERNANCE.md](GOVERNANCE.md) and [MAINTAINERS.md](MAINTAINERS.md)).
+That means review can be slow. It does not mean contributions are
+unwelcome — testing reports and small, well-scoped PRs are the fastest
+way in. There is no contributor license agreement to sign; by opening a
+PR you offer your change under the project's existing license.
+
 ## Ways to contribute
 
 You do not need to write Rust to help. In rough order of how much the
@@ -30,6 +45,19 @@ project needs them right now:
   contribution.
 - **Review pull requests.** Especially in the sensitive areas listed
   below.
+
+## Picking up work
+
+- Start from [docs/en/community-issues.md](docs/en/community-issues.md):
+  scoped drafts classified by label (`good first issue`, `help wanted`,
+  `documentation`, `testing`, `security`, `performance`, `architecture`).
+  Those drafts are **not yet published as GitHub issues** unless the file
+  says otherwise — claim one by opening an issue with its exact title and
+  saying you are taking it, so two people do not duplicate the work.
+- Comment before starting anything large. If an issue has had no update
+  for a long time, ask whether it is still wanted rather than assuming.
+- A testing report on real hardware counts as a contribution on its own;
+  you do not need to also fix what you find.
 
 ## Development setup (one command)
 
@@ -171,14 +199,19 @@ an issue and it will be fixed.
 
 ## Version plan (so you can aim your work)
 
-- **1.1** — stable daily use: install matrix, recovery, soak, real
-  protocol handshakes in the checker.
-- **1.2** — modular architecture and a standard, documented API.
-- **1.5** — manage other panels (3x-ui first, then Marzban/Hiddify).
-- **2.0** — smart infrastructure agent with admin approval and rollback
-  guardrails; nothing sensitive applies without explicit approval.
-- **2.5** — plugin ecosystem.
-- **3.0** — unified multi-server management.
+Provisional, no dates promised — see [ROADMAP.md](ROADMAP.md) for detail:
+
+- **1.0.8** — stabilization and security hardening. Experimental and
+  unreleased, NO-GO until validation (including the continuous soak)
+  passes. Open audit items GG-04, GG-59, and GG-71 remain open.
+- **1.0.9** — install and recovery hardening (clean-VM matrix, real
+  upgrade from 1.0.7, uninstall, transaction journal).
+- **1.1.0** — storage and accounting proposals, decided in the open
+  (including the [SQLite ADR](docs/en/sqlite-adr.md) discussion).
+- **1.2.0** — architecture work (modularization, standard documented API).
+- **Future, community-driven** — managing other panels, plugins,
+  multi-server, and other larger ideas, only with maintainer agreement
+  and contributors to build and maintain them.
 
 See [ROADMAP.md](ROADMAP.md) and
 [docs/en/community-issues.md](docs/en/community-issues.md) for the
