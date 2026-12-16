@@ -1,0 +1,25 @@
+[package]
+name = "gg-sqlite-experiment"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "Experimental SQLite vs JSON user-storage research for a possible Grandgetta v1.1.0. Not part of the v1.0.8 candidate; JSON remains the production default."
+
+# The production crate (rust/) stays zero-dependency. This experiment
+# crate is separate so the frozen candidate binary is untouched.
+[features]
+default = ["sqlite-bundled"]
+sqlite-bundled = ["dep:rusqlite", "rusqlite/bundled"]
+sqlite-system = ["dep:rusqlite"]
+
+[dependencies]
+rusqlite = { version = "0.32", optional = true, default-features = false }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+incremental = false
+debug = 0
