@@ -1,0 +1,52 @@
+[package]
+name = "grandstore-experiment"
+version = "0.1.0"
+edition = "2021"
+
+# Experimental research crate only. Production Grandgetta stays zero-dependency.
+[features]
+default = ["sqlite", "redb", "fjall"]
+sqlite = ["dep:rusqlite"]
+redb = ["dep:redb"]
+fjall = ["dep:fjall"]
+
+[dependencies]
+rusqlite = { version = "0.32", features = ["bundled"], optional = true }
+redb = { version = "2", optional = true }
+fjall = { version = "2", optional = true }
+
+[dev-dependencies]
+proptest = "1"
+
+[[bin]]
+name = "size-json"
+path = "src/bin/size_json.rs"
+
+[[bin]]
+name = "size-grandstore"
+path = "src/bin/size_grandstore.rs"
+
+[[bin]]
+name = "size-sqlite"
+path = "src/bin/size_sqlite.rs"
+required-features = ["sqlite"]
+
+[[bin]]
+name = "size-redb"
+path = "src/bin/size_redb.rs"
+required-features = ["redb"]
+
+[[bin]]
+name = "size-fjall"
+path = "src/bin/size_fjall.rs"
+required-features = ["fjall"]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+
+[[bin]]
+name = "size-paged"
+path = "src/bin/size_paged.rs"
