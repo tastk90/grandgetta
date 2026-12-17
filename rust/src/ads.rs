@@ -53,6 +53,19 @@ fn load(root: &Path) -> J {
                       "starts_unix", "ends_unix", "clicks", "views"] {
                 if let Some(v) = saved.get(k) { ad.set(k, v.clone()); }
             }
+            // A tampered ads.json must not smuggle a fake label,
+            // a javascript: link or oversized text (audit).
+            if !matches!(ad.get("label").map(|v| v.as_str()), Some("تبلیغ" | "اسپانسر")) {
+                ad.set("label", J::s("تبلیغ"));
+            }
+            for k in ["link", "image"] {
+                if !https_url(ad.get(k).map(|v| v.as_str()).unwrap_or("")) {
+                    ad.set(k, J::s(""));
+                }
+            }
+            if ad.get("text").map(|v| v.as_str().chars().count()).unwrap_or(0) > 280 {
+                ad.set("enabled", J::Bool(false));
+            }
         }
     }
     ad
@@ -65,8 +78,18 @@ fn store(root: &Path, ad: &J) -> Result<(), String> {
         .map_err(|e| { let _ = std::fs::remove_file(&tmp); e.to_string() })
 }
 fn https_url(v: &str) -> bool {
-    v.is_empty() || (v.starts_with("https://") && v.len() > 8
-        && !v.chars().any(|c| c.is_control() || c == '"' || c == '<' || c == '>'))
+    if v.is_empty() { return true; }
+    if !v.starts_with("https://") || v.len() <= 8
+        || v.chars().any(|c| c.is_control() || c.is_whitespace()
+            || matches!(c, '"' | '<' | '>' | '`' | '\\')) {
+        return false;
+    }
+    // Host part must be a plausible hostname (audit: no bare
+    // "https://" tricks, no userinfo confusion).
+    let host = v[8..].split(['/', '?', '#']).next().unwrap_or("");
+    !host.is_empty() && !host.contains('@')
+        && host.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':' ))
+        && (host.contains('.') || host.starts_with("localhost"))
 }
 /// Validate an admin save. Returns the cleaned config (stats kept).
 fn validate(input: &J, current: &J) -> Result<J, String> {
