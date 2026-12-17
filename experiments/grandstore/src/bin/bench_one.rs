@@ -53,7 +53,7 @@ fn main() {
     if paged {
         let cache_mb: usize = std::env::var("GS_CACHE_MB").ok().and_then(|v| v.parse().ok()).unwrap_or(8);
         let cfg = PagedConfig { cache_bytes: cache_mb * 1024 * 1024,
-            page_size: if engine.ends_with("8k") { 8192 } else { 4096 }, overlay_cap: 8192 };
+            page_size: if engine.ends_with("8k") { 8192 } else { 4096 }, overlay_cap: 8192, max_segments: 8 };
         let (gs, _) = PagedStore::open(dir, cfg).unwrap();
         gs.bulk_import_sorted((0..n).map(User::synthetic)).unwrap();
         let seed_ms = t.elapsed().as_secs_f64() * 1e3;

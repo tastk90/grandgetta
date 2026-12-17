@@ -337,6 +337,27 @@ fn write_atomic(path: &Path, data: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+/// Acquire the inter-process store lock with a bounded retry.
+/// Root cause of the reported concurrent-test lock collision: when a
+/// parallel test spawns a child process, fork() momentarily inherits
+/// every open fd, including another store's lock file; if that store
+/// is dropped during the fork/exec window, flock stays held by the
+/// child until exec closes it. A short retry absorbs that transient
+/// (and a holder that is exiting) while a genuinely live holder
+/// still produces an explicit error after the bound.
+pub(crate) fn try_lock_retry(f: &std::fs::File) -> Result<(), String> {
+    let start = std::time::Instant::now();
+    loop {
+        match f.try_lock() {
+            Ok(()) => return Ok(()),
+            Err(_) if start.elapsed() < std::time::Duration::from_secs(2) => {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Err(_) => return Err("store is locked by another process".to_string()),
+        }
+    }
+}
+
 pub struct GrandStore {
     dir: PathBuf,
     state: RwLock<State>,
@@ -383,7 +404,7 @@ impl GrandStore {
         {
             use std::os::unix::fs::{MetadataExt, PermissionsExt};
             let _ = lock.set_permissions(fs::Permissions::from_mode(0o600));
-            lock.try_lock().map_err(|_| "store is locked by another process".to_string())?;
+            try_lock_retry(&lock)?;
             // Lock-file identity: if the path was unlinked/recreated
             // between open and lock, two holders could exist. Verify
             // the locked inode is still the one at the path.
@@ -394,7 +415,7 @@ impl GrandStore {
             }
         }
         #[cfg(not(unix))]
-        lock.try_lock().map_err(|_| "store is locked by another process".to_string())?;
+        try_lock_retry(&lock)?;
         fsync_dir(dir)?;
         let snap_path = dir.join("snapshot.gs");
         let wal_path = dir.join("wal.gs");

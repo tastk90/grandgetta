@@ -4,7 +4,10 @@ use std::fs;
 use std::path::PathBuf;
 
 fn tmpdir(tag: &str) -> PathBuf {
-    let d = PathBuf::from(format!("/tmp/gs-test-{}-{}", tag, std::process::id()));
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let uniq = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let d = PathBuf::from(format!("/tmp/gs-test-{tag}-{}-{uniq}-{nanos}", std::process::id()));
     let _ = fs::remove_dir_all(&d);
     fs::create_dir_all(&d).unwrap();
     d

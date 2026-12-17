@@ -15,6 +15,7 @@ use std::sync::{Mutex, RwLock};
 
 const DATA_MAGIC: &[u8; 8] = b"GGPAGE02";
 const MAN_MAGIC: &[u8; 8] = b"GGMAN001";
+const MAN2_MAGIC: &[u8; 8] = b"GGMAN002";
 const HEADER: u64 = 64;
 const DIR_ENTRY: usize = 64;
 const TOK_ENTRY: usize = 96;
@@ -26,9 +27,10 @@ pub struct PagedConfig {
     pub cache_bytes: usize,   // page cache hard cap, 1..=64 MiB
     pub page_size: usize,     // 4096 or 8192, fixed at creation
     pub overlay_cap: usize,   // max overlay entries before checkpoint
+    pub max_segments: usize,  // flush segments before full compaction (1 = Phase III full rewrite)
 }
 impl Default for PagedConfig {
-    fn default() -> Self { PagedConfig { cache_bytes: 8 * 1024 * 1024, page_size: 4096, overlay_cap: 8192 } }
+    fn default() -> Self { PagedConfig { cache_bytes: 8 * 1024 * 1024, page_size: 4096, overlay_cap: 8192, max_segments: 8 } }
 }
 
 #[derive(Debug, Default, Clone)]
@@ -44,6 +46,9 @@ pub struct PagedStats {
     pub cache_hits: u64,
     pub cache_misses: u64,
     pub checkpoints: u64,
+    pub segments: usize,
+    pub segment_records: u64,
+    pub compactions: u64,
 }
 
 fn hex32(s: &str) -> Option<[u8; 32]> {
@@ -210,11 +215,28 @@ impl Cache {
 #[derive(Clone)]
 enum OverlayEntry { Put(User, bool), Delete(bool) } // bool: existed in base
 
+struct Segment {
+    gen: u64, count: u64, pages: u64,
+    directory: Vec<([u8; 24], [u8; 24], u64)>,
+    tombstones: Vec<String>, // sorted, overlay-capped
+}
+
 struct Meta {
     gen: u64, seq: u64, base_count: u64, pages: u64, page_size: usize,
     directory: Vec<([u8; 24], [u8; 24], u64)>, // prefix, prefix_len, page_no
+    segments: Vec<Segment>, // oldest -> newest
     overlay: BTreeMap<String, OverlayEntry>,
-    delta: i64, checkpoints: u64,
+    delta: i64, checkpoints: u64, compactions: u64,
+}
+impl Meta {
+    fn next_gen(&self) -> u64 {
+        self.segments.iter().map(|s| s.gen).max().unwrap_or(self.gen).max(self.gen) + 1
+    }
+    fn segment_records(&self) -> u64 { self.segments.iter().map(|s| s.count).sum() }
+    fn live_gens(&self) -> std::collections::HashSet<u64> {
+        let mut v: std::collections::HashSet<u64> = self.segments.iter().map(|s| s.gen).collect();
+        v.insert(self.gen); v
+    }
 }
 
 pub struct PagedStore {
@@ -222,7 +244,7 @@ pub struct PagedStore {
     cfg: PagedConfig,
     meta: RwLock<Meta>,
     cache: Mutex<Cache>,
-    files: Mutex<Option<(u64, File, File)>>,
+    files: Mutex<HashMap<u64, (File, File)>>,
     writer: Mutex<File>, // WAL handle; also serializes writers
     readonly: bool,
     _lock: Option<File>,
@@ -231,25 +253,104 @@ pub struct PagedStore {
 fn data_name(gen: u64) -> String { format!("data.{gen}.gs") }
 fn token_name(gen: u64) -> String { format!("token.{gen}.gs") }
 
-fn write_manifest(dir: &Path, gen: u64, seq: u64, count: u64, page_size: usize) -> Result<(), String> {
-    let mut b = Vec::with_capacity(48);
-    b.extend_from_slice(MAN_MAGIC);
-    for v in [gen, seq, count, page_size as u64] { b.extend_from_slice(&v.to_le_bytes()); }
+struct Manifest { gen: u64, seq: u64, base_count: u64, page_size: usize,
+                  logical_count: u64, segments: Vec<(u64, u64)> }
+
+fn write_manifest(dir: &Path, m: &Manifest) -> Result<(), String> {
+    let mut b = Vec::with_capacity(64 + m.segments.len() * 16);
+    b.extend_from_slice(MAN2_MAGIC);
+    for v in [m.gen, m.seq, m.base_count, m.page_size as u64, m.logical_count,
+              m.segments.len() as u64] { b.extend_from_slice(&v.to_le_bytes()); }
+    for (g, c) in &m.segments {
+        b.extend_from_slice(&g.to_le_bytes());
+        b.extend_from_slice(&c.to_le_bytes());
+    }
     let crc = crc32(&b); b.extend_from_slice(&crc.to_le_bytes());
     let tmp = dir.join("manifest.tmp");
     { let mut f = create600(&tmp)?; f.write_all(&b).map_err(|e| e.to_string())?; f.sync_all().map_err(|e| e.to_string())?; }
     fs::rename(&tmp, dir.join("manifest.gs")).map_err(|e| e.to_string())?;
     fsync_dir(dir)
 }
-fn read_manifest(dir: &Path) -> Result<Option<(u64, u64, u64, usize)>, String> {
+fn read_manifest(dir: &Path) -> Result<Option<Manifest>, String> {
     let p = dir.join("manifest.gs");
     if !p.exists() { return Ok(None); }
     let b = fs::read(&p).map_err(|e| e.to_string())?;
-    if b.len() != 44 || &b[0..8] != MAN_MAGIC { return Err("manifest corrupt (magic/length)".into()); }
-    let stored = u32::from_le_bytes(b[40..44].try_into().unwrap());
-    if crc32(&b[0..40]) != stored { return Err("manifest crc mismatch (corrupt)".into()); }
+    if b.len() < 44 { return Err("manifest corrupt (length)".into()); }
+    let stored = u32::from_le_bytes(b[b.len() - 4..].try_into().unwrap());
+    if crc32(&b[..b.len() - 4]) != stored { return Err("manifest crc mismatch (corrupt)".into()); }
     let g = |i: usize| u64::from_le_bytes(b[8 + i * 8..16 + i * 8].try_into().unwrap());
-    Ok(Some((g(0), g(1), g(2), g(3) as usize)))
+    if &b[0..8] == MAN_MAGIC {
+        if b.len() != 44 { return Err("manifest v1 corrupt (length)".into()); }
+        return Ok(Some(Manifest { gen: g(0), seq: g(1), base_count: g(2),
+            page_size: g(3) as usize, logical_count: g(2), segments: Vec::new() }));
+    }
+    if &b[0..8] != MAN2_MAGIC { return Err("manifest corrupt (magic)".into()); }
+    if b.len() < 60 { return Err("manifest v2 corrupt (length)".into()); }
+    let seg_count = g(5) as usize;
+    if seg_count > 4096 || b.len() != 60 + seg_count * 16 {
+        return Err("manifest v2 corrupt (segment count/length)".into());
+    }
+    let mut segments = Vec::with_capacity(seg_count);
+    for i in 0..seg_count {
+        let off = 56 + i * 16;
+        let sg = u64::from_le_bytes(b[off..off + 8].try_into().unwrap());
+        let sc = u64::from_le_bytes(b[off + 8..off + 16].try_into().unwrap());
+        segments.push((sg, sc));
+    }
+    Ok(Some(Manifest { gen: g(0), seq: g(1), base_count: g(2),
+        page_size: g(3) as usize, logical_count: g(4), segments }))
+}
+
+fn tomb_name(gen: u64) -> String { format!("tomb.{gen}.gs") }
+fn write_tombstones(dir: &Path, gen: u64, names: &[String]) -> Result<(), String> {
+    let mut b = Vec::new();
+    put_varint(&mut b, names.len() as u64);
+    for n in names {
+        b.extend_from_slice(&(n.len() as u16).to_le_bytes());
+        b.extend_from_slice(n.as_bytes());
+    }
+    let crc = crc32(&b); b.extend_from_slice(&crc.to_le_bytes());
+    let tmp = dir.join(format!("tomb.{gen}.tmp"));
+    { let mut f = create600(&tmp)?; f.write_all(&b).map_err(|e| e.to_string())?; f.sync_all().map_err(|e| e.to_string())?; }
+    fs::rename(&tmp, dir.join(tomb_name(gen))).map_err(|e| e.to_string())?;
+    fsync_dir(dir)
+}
+fn read_tombstones(dir: &Path, gen: u64) -> Result<Vec<String>, String> {
+    let p = dir.join(tomb_name(gen));
+    if !p.exists() { return Ok(Vec::new()); }
+    let b = fs::read(&p).map_err(|e| e.to_string())?;
+    if b.len() < 5 { return Err("tombstone file corrupt (length)".into()); }
+    let stored = u32::from_le_bytes(b[b.len() - 4..].try_into().unwrap());
+    if crc32(&b[..b.len() - 4]) != stored { return Err("tombstone crc mismatch (corrupt)".into()); }
+    let mut r = Rd { buf: &b[..b.len() - 4], pos: 0 };
+    let n = r.varint()?;
+    if n > 1_000_000 { return Err("tombstone count implausible".into()); }
+    let mut out = Vec::with_capacity(n as usize);
+    for _ in 0..n {
+        let l = u16::from_le_bytes(r.take(2)?.try_into().unwrap()) as usize;
+        out.push(String::from_utf8(r.take(l)?.to_vec()).map_err(|_| "tombstone bad utf8".to_string())?);
+    }
+    if r.pos != b.len() - 4 { return Err("tombstone trailing bytes (corrupt)".into()); }
+    Ok(out)
+}
+
+/// Delete generation files not in `keep`. Only data/token/tomb files
+/// with a numeric generation are touched.
+fn cleanup_gens(dir: &Path, keep: &std::collections::HashSet<u64>) {
+    if let Ok(rd) = fs::read_dir(dir) {
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            for prefix in ["data.", "token.", "tomb."] {
+                if let Some(rest) = name.strip_prefix(prefix) {
+                    if let Some(num) = rest.strip_suffix(".gs") {
+                        if let Ok(g) = num.parse::<u64>() {
+                            if !keep.contains(&g) { let _ = fs::remove_file(e.path()); }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 impl PagedStore {
@@ -260,6 +361,7 @@ impl PagedStore {
         cfg.cache_bytes = cfg.cache_bytes.clamp(1024 * 1024, 64 * 1024 * 1024);
         if cfg.page_size != 4096 && cfg.page_size != 8192 { return Err("page_size must be 4096 or 8192".into()); }
         if cfg.overlay_cap == 0 { return Err("overlay_cap must be > 0".into()); }
+        if cfg.max_segments == 0 || cfg.max_segments > 1024 { return Err("max_segments must be 1..=1024".into()); }
         if !readonly {
             fs::create_dir_all(dir).map_err(|e| e.to_string())?;
             #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700)); }
@@ -272,7 +374,7 @@ impl PagedStore {
         let lock = if readonly { None } else {
             let lf = OpenOptions::new().write(true).create(true).open(dir.join("lock.gs")).map_err(|e| e.to_string())?;
             set600(&lf);
-            lf.try_lock().map_err(|_| "store is locked by another process".to_string())?;
+            crate::try_lock_retry(&lf)?;
             #[cfg(unix)] {
                 use std::os::unix::fs::MetadataExt;
                 let held = lf.metadata().map_err(|e| e.to_string())?;
@@ -281,18 +383,35 @@ impl PagedStore {
             }
             Some(lf)
         };
-        let (gen, man_seq, count, page_size) = match read_manifest(dir)? {
+        let man = match read_manifest(dir)? {
             Some(m) => m,
             None => {
                 if readonly { return Err("no manifest (empty store)".into()); }
-                // Create empty generation 0.
                 Self::write_generation(dir, 0, cfg.page_size, std::iter::empty())?;
-                write_manifest(dir, 0, 0, 0, cfg.page_size)?;
-                (0, 0, 0, cfg.page_size)
+                let m = Manifest { gen: 0, seq: 0, base_count: 0,
+                    page_size: cfg.page_size, logical_count: 0, segments: Vec::new() };
+                write_manifest(dir, &m)?;
+                m
             }
         };
+        let (gen, man_seq, count, page_size) = (man.gen, man.seq, man.base_count, man.page_size);
         cfg.page_size = page_size;
         let (pages, directory) = Self::load_directory(dir, gen, page_size)?;
+        let mut segments = Vec::with_capacity(man.segments.len());
+        for (sg, sc) in &man.segments {
+            let (sp, sd) = Self::load_directory(dir, *sg, page_size)?;
+            segments.push(Segment { gen: *sg, count: *sc, pages: sp, directory: sd,
+                tombstones: read_tombstones(dir, *sg)? });
+        }
+        if !readonly {
+            // Orphan generations from a crash before manifest rename have
+            // gen > every manifest gen; they were never acknowledged as
+            // checkpointed (WAL still holds the data). Remove only those.
+            let max_gen = segments.iter().map(|s| s.gen).max().unwrap_or(gen).max(gen);
+            let mut keep: std::collections::HashSet<u64> = (0..=max_gen).collect();
+            keep.insert(gen);
+            cleanup_gens(dir, &keep);
+        }
         let wal_path = dir.join("wal.gs");
         let wal = if readonly && !wal_path.exists() {
             File::open("/dev/null").map_err(|e| e.to_string())?
@@ -304,9 +423,11 @@ impl PagedStore {
         let store = PagedStore {
             dir: dir.to_path_buf(), cfg,
             meta: RwLock::new(Meta { gen, seq: man_seq, base_count: count, pages, page_size,
-                directory, overlay: BTreeMap::new(), delta: 0, checkpoints: 0 }),
+                directory, segments, overlay: BTreeMap::new(),
+                delta: man.logical_count as i64 - count as i64,
+                checkpoints: 0, compactions: 0 }),
             cache: Mutex::new(Cache { cap_pages: cfg.cache_bytes / page_size, map: HashMap::new(), order: VecDeque::new(), hits: 0, misses: 0 }),
-            files: Mutex::new(None),
+            files: Mutex::new(HashMap::new()),
             writer: Mutex::new(wal), readonly, _lock: lock,
         };
         let replayed = store.replay_wal(man_seq)?;
@@ -399,25 +520,67 @@ impl PagedStore {
         Ok(replayed)
     }
 
-    fn base_get(&self, name: &str) -> Result<Option<User>, String> {
-        let (gen, page_size, candidates) = {
-            let m = self.meta.read().unwrap();
-            if m.pages == 0 { return Ok(None); }
-            let nb = name.as_bytes();
-            let mut np = [0u8; 24];
-            let l = nb.len().min(24); np[..l].copy_from_slice(&nb[..l]);
-            // Binary-search the candidate window: first page whose
-            // last-prefix >= np, then scan while first-prefix <= np.
-            let start = m.directory.partition_point(|(_, last, _)| *last < np);
-            let mut cands = Vec::new();
-            for (first, _, p) in &m.directory[start..] {
-                if *first > np { break; }
-                cands.push(*p);
+    fn run_get(&self, gen: u64, pages: u64,
+               directory: &[([u8; 24], [u8; 24], u64)],
+               page_size: usize, name: &str) -> Result<Option<User>, String> {
+        if pages == 0 { return Ok(None); }
+        let nb = name.as_bytes();
+        let mut np = [0u8; 24];
+        let l = nb.len().min(24); np[..l].copy_from_slice(&nb[..l]);
+        let start = directory.partition_point(|(_, last, _)| *last < np);
+        for (first, _, p) in &directory[start..] {
+            if *first > np { break; }
+            if let Some(u) = self.page_find(gen, page_size, *p, pages, name)? {
+                return Ok(Some(u));
             }
-            (m.gen, m.page_size, cands)
+        }
+        Ok(None)
+    }
+
+    fn candidates(directory: &[([u8; 24], [u8; 24], u64)], name: &str) -> Vec<u64> {
+        let nb = name.as_bytes();
+        let mut np = [0u8; 24];
+        let l = nb.len().min(24); np[..l].copy_from_slice(&nb[..l]);
+        let start = directory.partition_point(|(_, last, _)| *last < np);
+        let mut out = Vec::new();
+        for (first, _, p) in &directory[start..] {
+            if *first > np { break; }
+            out.push(*p);
+        }
+        out
+    }
+
+    fn base_get(&self, name: &str) -> Result<Option<User>, String> {
+        // Resolve candidate pages under the read lock (no directory
+        // clones on the hot path); page reads happen after release.
+        // Runs are probed newest-first; a tombstone decides only
+        // when reached, so a newer put resurrects a deleted user.
+        enum Plan { Tomb, Pages(u64, u64, Vec<u64>) }
+        let (page_size, plans) = {
+            let m = self.meta.read().unwrap();
+            let mut plans = Vec::new();
+            for seg in m.segments.iter().rev() {
+                if seg.tombstones.binary_search_by(|t| t.as_str().cmp(name)).is_ok() {
+                    plans.push(Plan::Tomb);
+                } else {
+                    plans.push(Plan::Pages(seg.gen, seg.pages,
+                        Self::candidates(&seg.directory, name)));
+                }
+            }
+            plans.push(Plan::Pages(m.gen, m.pages, Self::candidates(&m.directory, name)));
+            (m.page_size, plans)
         };
-        for cand in candidates {
-            if let Some(u) = self.page_find(gen, page_size, cand, name)? { return Ok(Some(u)); }
+        for plan in plans {
+            match plan {
+                Plan::Tomb => return Ok(None),
+                Plan::Pages(gen, pages, cands) => {
+                    for cand in cands {
+                        if let Some(u) = self.page_find(gen, page_size, cand, pages, name)? {
+                            return Ok(Some(u));
+                        }
+                    }
+                }
+            }
         }
         Ok(None)
     }
@@ -429,13 +592,13 @@ impl PagedStore {
         let mut filled = 0;
         {
             let mut guard = self.files.lock().unwrap();
-            let stale = guard.as_ref().map_or(true, |(g, _, _)| *g != gen);
-            if stale {
+            if !guard.contains_key(&gen) {
+                if guard.len() > 64 { guard.clear(); }
                 let df = File::open(self.dir.join(data_name(gen))).map_err(|e| e.to_string())?;
                 let tf = File::open(self.dir.join(token_name(gen))).map_err(|e| e.to_string())?;
-                *guard = Some((gen, df, tf));
+                guard.insert(gen, (df, tf));
             }
-            let (_, df, tf) = guard.as_mut().unwrap();
+            let (df, tf) = guard.get_mut(&gen).unwrap();
             let f = if kind == 0 { df } else { tf };
             if off >= f.metadata().map_err(|e| e.to_string())?.len() { return Ok(None); }
             f.seek(SeekFrom::Start(off)).map_err(|e| e.to_string())?;
@@ -450,8 +613,7 @@ impl PagedStore {
     }
 
 
-    fn page_find(&self, gen: u64, page_size: usize, page_no: u64, name: &str) -> Result<Option<User>, String> {
-        let pages = self.meta.read().unwrap().pages;
+    fn page_find(&self, gen: u64, page_size: usize, page_no: u64, pages: u64, name: &str) -> Result<Option<User>, String> {
         if page_no >= pages { return Ok(None); }
         let page = self.read_raw_page(0, gen, page_size, page_no)?.ok_or("page beyond EOF (corrupt)")?;
         if page.len() < 8 { return Err("short page (corrupt)".into()); }
@@ -475,8 +637,7 @@ impl PagedStore {
         Ok(None)
     }
 
-    fn read_page_users(&self, gen: u64, page_size: usize, page_no: u64) -> Result<Vec<User>, String> {
-        let pages = self.meta.read().unwrap().pages;
+    fn read_page_users(&self, gen: u64, page_size: usize, page_no: u64, pages: u64) -> Result<Vec<User>, String> {
         if page_no >= pages { return Ok(Vec::new()); }
         let page = self.read_raw_page(0, gen, page_size, page_no)?.ok_or("page beyond EOF (corrupt)")?;
         if page.len() < 8 { return Err("short page (corrupt)".into()); }
@@ -568,24 +729,35 @@ impl PagedStore {
                 }
             }
         }
-        // Binary search token file via page cache.
-        let (gen, page_size, count) = { let m = self.meta.read().unwrap(); (m.gen, m.page_size, m.base_count) };
-        let (mut lo, mut hi) = (0u64, count);
-        while lo < hi {
-            let mid = (lo + hi) / 2;
-            let entry = self.token_entry(gen, page_size, mid)?;
-            match entry[..32].cmp(&target[..]) {
-                std::cmp::Ordering::Equal => {
-                    let nl = entry[32] as usize;
-                    if nl > 63 { return Err("token index name too long (corrupt)".into()); }
-                    let name = String::from_utf8(entry[33..33 + nl].to_vec()).map_err(|_| "token index bad name".to_string())?;
-                    return match self.get(&name)? {
-                        Some(u) if &*u.token_sha256 == hash => Ok(Some(u)),
-                        _ => Ok(None), // overlay changed/deleted it
-                    };
+        // Binary search token indexes, newest run first. A hit is
+        // verified against the current view, so rotations/deletes in
+        // newer runs correctly shadow older index entries.
+        let (page_size, runs) = {
+            let m = self.meta.read().unwrap();
+            let mut runs: Vec<(u64, u64)> =
+                m.segments.iter().rev().map(|s| (s.gen, s.count)).collect();
+            runs.push((m.gen, m.base_count));
+            (m.page_size, runs)
+        };
+        for (gen, count) in runs {
+            let (mut lo, mut hi) = (0u64, count);
+            while lo < hi {
+                let mid = (lo + hi) / 2;
+                let entry = self.token_entry(gen, page_size, mid)?;
+                match entry[..32].cmp(&target[..]) {
+                    std::cmp::Ordering::Equal => {
+                        let nl = entry[32] as usize;
+                        if nl > 63 { return Err("token index name too long (corrupt)".into()); }
+                        let name = String::from_utf8(entry[33..33 + nl].to_vec())
+                            .map_err(|_| "token index bad name".to_string())?;
+                        return match self.get(&name)? {
+                            Some(u) if &*u.token_sha256 == hash => Ok(Some(u)),
+                            _ => Ok(None),
+                        };
+                    }
+                    std::cmp::Ordering::Less => lo = mid + 1,
+                    std::cmp::Ordering::Greater => hi = mid,
                 }
-                std::cmp::Ordering::Less => lo = mid + 1,
-                std::cmp::Ordering::Greater => hi = mid,
             }
         }
         Ok(None)
@@ -617,9 +789,11 @@ impl PagedStore {
         let c = self.cache.lock().unwrap();
         PagedStats { records: (m.base_count as i64 + m.delta).max(0) as u64, pages: m.pages,
             generation: m.gen, seq: m.seq, overlay_len: m.overlay.len(),
-            directory_bytes: m.directory.len() * DIR_ENTRY,
+            directory_bytes: (m.directory.len() + m.segments.iter().map(|s| s.directory.len()).sum::<usize>()) * DIR_ENTRY,
             cache_bytes_used: c.map.len() * m.page_size, cache_cap_bytes: self.cfg.cache_bytes,
-            cache_hits: c.hits, cache_misses: c.misses, checkpoints: m.checkpoints }
+            cache_hits: c.hits, cache_misses: c.misses, checkpoints: m.checkpoints,
+            segments: m.segments.len(), segment_records: m.segment_records(),
+            compactions: m.compactions }
     }
 
     pub fn transact(&self, ops: &[Op]) -> Result<u64, String> {
@@ -629,6 +803,28 @@ impl PagedStore {
         if self.readonly { return Err("read-only store".into()); }
         if batch.len() > 100_000 { return Err("batch too large".into()); }
         for ops in batch { validate(ops)?; }
+        // Token uniqueness across overlay + segments + base, checked
+        // before any WAL write so a rejected batch acks nothing.
+        {
+            let mut seen: HashMap<String, String> = HashMap::new();
+            for ops in batch {
+                for op in ops {
+                    if let Op::Put(u) = op {
+                        if let Some(other) = seen.get(u.token_sha256.as_ref()) {
+                            if other != u.name.as_ref() {
+                                return Err("token already assigned to another user".into());
+                            }
+                        }
+                        seen.insert(u.token_sha256.to_string(), u.name.to_string());
+                        if let Some(existing) = self.get_by_token_hash(&u.token_sha256)? {
+                            if existing.name != u.name {
+                                return Err("token already assigned to another user".into());
+                            }
+                        }
+                    }
+                }
+            }
+        }
         let seqs = {
             let mut w = self.writer.lock().unwrap();
             let base = self.meta.read().unwrap().seq;
@@ -656,71 +852,165 @@ impl PagedStore {
         Ok(seqs)
     }
 
-    /// Streaming checkpoint: merge base pages + overlay into a new
-    /// generation, external-sort the token index, atomic manifest swap,
-    /// then WAL truncate. Bounded memory throughout.
+    /// Checkpoint = flush overlay as an immutable segment
+    /// (O(overlay) writes). Full compaction (O(dataset)) happens
+    /// only when segment count reaches max_segments or segment
+    /// records exceed half the base. max_segments=1 reproduces
+    /// Phase III full-rewrite behavior for comparison.
     pub fn checkpoint(&self) -> Result<(), String> {
         if self.readonly { return Err("read-only store".into()); }
-        let w = self.writer.lock().unwrap();
-        let (gen, seq, page_size, overlay) = {
+        let (overlay_len, seg_count, seg_records, base_count) = {
             let m = self.meta.read().unwrap();
-            (m.gen, m.seq, m.page_size, m.overlay.clone())
+            (m.overlay.len(), m.segments.len(), m.segment_records(), m.base_count)
         };
-        let new_gen = gen + 1;
-        let mut overlay_iter = overlay.into_iter().peekable();
-        let mut base_page = 0u64;
-        let pages_total = self.meta.read().unwrap().pages;
-        let mut base_users: VecDeque<User> = VecDeque::new();
-        let mut next_base = |store: &Self| -> Result<Option<User>, String> {
-            loop {
-                if let Some(u) = base_users.pop_front() { return Ok(Some(u)); }
-                if base_page >= pages_total { return Ok(None); }
-                base_users = store.read_page_users(gen, page_size, base_page)?.into();
-                base_page += 1;
-            }
+        if overlay_len == 0 { return Ok(()); }
+        let compact = seg_count + 1 >= self.cfg.max_segments
+            || (base_count > 0 && seg_records + overlay_len as u64 > base_count / 2);
+        if compact { self.compact() } else { self.flush_segment() }
+    }
+
+    fn flush_segment(&self) -> Result<(), String> {
+        let w = self.writer.lock().unwrap();
+        let (seq, page_size, overlay, prev_gens, base_gen, base_count, logical, seg_meta) = {
+            let m = self.meta.read().unwrap();
+            (m.seq, m.page_size, m.overlay.clone(), m.live_gens(), m.gen,
+             m.base_count, (m.base_count as i64 + m.delta).max(0) as u64,
+             m.segments.iter().map(|s| (s.gen, s.count)).collect::<Vec<_>>())
         };
-        let mut cur_base = next_base(self)?;
-        let merged = std::iter::from_fn(|| -> Option<Result<User, String>> {
-            loop {
-                match (&cur_base, overlay_iter.peek()) {
-                    (None, None) => return None,
-                    (Some(b), None) => { let u = b.clone(); match next_base(self) { Ok(n) => cur_base = n, Err(e) => return Some(Err(e)) } return Some(Ok(u)); }
-                    (None, Some(_)) => {
-                        let (_, e) = overlay_iter.next().unwrap();
-                        if let OverlayEntry::Put(u, _) = e { return Some(Ok(u)); }
-                    }
-                    (Some(b), Some((oname, _))) => {
-                        if b.name.as_ref() < oname.as_str() {
-                            let u = b.clone(); match next_base(self) { Ok(n) => cur_base = n, Err(e) => return Some(Err(e)) } return Some(Ok(u));
-                        } else if b.name.as_ref() == oname.as_str() {
-                            let (_, e) = overlay_iter.next().unwrap();
-                            match next_base(self) { Ok(n) => cur_base = n, Err(e2) => return Some(Err(e2)) }
-                            if let OverlayEntry::Put(u, _) = e { return Some(Ok(u)); }
-                        } else {
-                            let (_, e) = overlay_iter.next().unwrap();
-                            if let OverlayEntry::Put(u, _) = e { return Some(Ok(u)); }
-                        }
-                    }
-                }
+        let new_gen = prev_gens.iter().max().copied().unwrap_or(base_gen).max(base_gen) + 1;
+        let mut puts: Vec<User> = Vec::new();
+        let mut tombs: Vec<String> = Vec::new();
+        for (name, e) in &overlay {
+            match e {
+                OverlayEntry::Put(u, _) => puts.push(u.clone()),
+                OverlayEntry::Delete(_) => tombs.push(name.clone()),
             }
-        });
-        let count = Self::write_generation(&self.dir, new_gen, page_size, merged)?;
-        write_manifest(&self.dir, new_gen, seq, count, page_size)?;
-        // WAL truncate only after manifest is durable.
+        }
+        let count = Self::write_generation(&self.dir, new_gen, page_size,
+            puts.into_iter().map(Ok))?;
+        write_tombstones(&self.dir, new_gen, &tombs)?;
+        let mut seg_meta = seg_meta;
+        seg_meta.push((new_gen, count));
+        write_manifest(&self.dir, &Manifest { gen: base_gen, seq, base_count,
+            page_size, logical_count: logical, segments: seg_meta })?;
         w.set_len(0).map_err(|e| e.to_string())?;
         w.sync_all().map_err(|e| e.to_string())?;
         drop(w);
         let (pages, directory) = Self::load_directory(&self.dir, new_gen, page_size)?;
         {
             let mut m = self.meta.write().unwrap();
-            m.gen = new_gen; m.base_count = count; m.pages = pages; m.directory = directory;
-            m.overlay.clear(); m.delta = 0; m.checkpoints += 1;
+            m.segments.push(Segment { gen: new_gen, count, pages, directory,
+                tombstones: tombs });
+            m.overlay.clear();
+            m.checkpoints += 1;
+            // delta unchanged: segments now carry it.
+        }
+        let mut keep = prev_gens;
+        keep.insert(new_gen);
+        cleanup_gens(&self.dir, &keep);
+        fsync_dir(&self.dir)
+    }
+
+    /// Full compaction: streaming k-way merge of base + segments
+    /// (oldest to newest) + overlay into a new base generation.
+    /// Newest entry per name wins; tombstones suppress older puts.
+    pub fn compact(&self) -> Result<(), String> {
+        if self.readonly { return Err("read-only store".into()); }
+        let w = self.writer.lock().unwrap();
+        let (seq, page_size, prev_gens, sources, overlay) = {
+            let m = self.meta.read().unwrap();
+            let mut sources = vec![(m.gen, m.pages)];
+            sources.extend(m.segments.iter().map(|s| (s.gen, s.pages)));
+            (m.seq, m.page_size, m.live_gens(), sources, m.overlay.clone())
+        };
+        let new_gen = prev_gens.iter().max().copied().unwrap_or(0) + 1;
+        // Tombstones per segment source (index aligned with sources).
+        let tombs: Vec<Vec<String>> = {
+            let m = self.meta.read().unwrap();
+            let mut t = vec![Vec::new()];
+            t.extend(m.segments.iter().map(|s| s.tombstones.clone()));
+            t
+        };
+        struct Src { gen: u64, pages: u64, page_no: u64, buf: VecDeque<User>,
+                     tombs: Vec<String>, tomb_pos: usize }
+        let mut srcs: Vec<Src> = sources.iter().zip(tombs)
+            .map(|((g, p), t)| Src { gen: *g, pages: *p, page_no: 0,
+                 buf: VecDeque::new(), tombs: t, tomb_pos: 0 }).collect();
+        let mut overlay_iter = overlay.into_iter().peekable();
+        let merged = std::iter::from_fn(|| -> Option<Result<User, String>> {
+            loop {
+                // Refill empty source buffers.
+                for src in srcs.iter_mut() {
+                    while src.buf.is_empty() && src.page_no < src.pages {
+                        match self.read_page_users(src.gen, page_size, src.page_no, src.pages) {
+                            Ok(users) => { src.buf = users.into(); src.page_no += 1; }
+                            Err(e) => return Some(Err(e)),
+                        }
+                    }
+                }
+                // Candidate names: source heads, tombstone heads, overlay head.
+                let mut min_name: Option<String> = None;
+                for src in &srcs {
+                    if let Some(u) = src.buf.front() {
+                        if min_name.as_deref().map_or(true, |m| u.name.as_ref() < m) {
+                            min_name = Some(u.name.to_string());
+                        }
+                    }
+                    if let Some(t) = src.tombs.get(src.tomb_pos) {
+                        if min_name.as_deref().map_or(true, |m| t.as_str() < m) {
+                            min_name = Some(t.clone());
+                        }
+                    }
+                }
+                if let Some((n, _)) = overlay_iter.peek() {
+                    if min_name.as_deref().map_or(true, |m| n.as_str() < m) {
+                        min_name = Some(n.clone());
+                    }
+                }
+                let name = min_name?;
+                // Newest wins: overlay > newest segment > ... > base.
+                let mut winner: Option<User> = None;
+                let mut decided = false;
+                if let Some((n, _)) = overlay_iter.peek() {
+                    if *n == name {
+                        let (_, e) = overlay_iter.next().unwrap();
+                        if let OverlayEntry::Put(u, _) = e { winner = Some(u); }
+                        decided = true;
+                    }
+                }
+                for src in srcs.iter_mut().rev() {
+                    let has_tomb = src.tombs.get(src.tomb_pos).map_or(false, |t| *t == name);
+                    let has_put = src.buf.front().map_or(false, |u| u.name.as_ref() == name.as_str());
+                    if has_tomb { src.tomb_pos += 1; }
+                    let put = if has_put { src.buf.pop_front() } else { None };
+                    if !decided && (has_tomb || has_put) {
+                        winner = if has_tomb { None } else { put };
+                        decided = true;
+                    }
+                }
+                if let Some(u) = winner { return Some(Ok(u)); }
+                // Deleted everywhere: continue to next name.
+            }
+        });
+        let count = Self::write_generation(&self.dir, new_gen, page_size, merged)?;
+        write_manifest(&self.dir, &Manifest { gen: new_gen, seq, base_count: count,
+            page_size, logical_count: count, segments: Vec::new() })?;
+        w.set_len(0).map_err(|e| e.to_string())?;
+        w.sync_all().map_err(|e| e.to_string())?;
+        drop(w);
+        let (pages, directory) = Self::load_directory(&self.dir, new_gen, page_size)?;
+        {
+            let mut m = self.meta.write().unwrap();
+            m.gen = new_gen; m.base_count = count; m.pages = pages;
+            m.directory = directory; m.segments.clear();
+            m.overlay.clear(); m.delta = 0;
+            m.checkpoints += 1; m.compactions += 1;
         }
         self.cache.lock().unwrap().clear();
-        if gen >= 1 {
-            let _ = fs::remove_file(self.dir.join(data_name(gen - 1)));
-            let _ = fs::remove_file(self.dir.join(token_name(gen - 1)));
-        }
+        self.files.lock().unwrap().retain(|g, _| prev_gens.contains(g) || *g == new_gen);
+        let mut keep = prev_gens;
+        keep.insert(new_gen);
+        cleanup_gens(&self.dir, &keep);
         fsync_dir(&self.dir)
     }
 
@@ -728,8 +1018,11 @@ impl PagedStore {
     pub fn bulk_import_sorted<I: Iterator<Item = User>>(&self, users: I) -> Result<u64, String> {
         if self.readonly { return Err("read-only store".into()); }
         let w = self.writer.lock().unwrap();
-        let (gen, seq, page_size) = { let m = self.meta.read().unwrap(); (m.gen, m.seq, m.page_size) };
-        let new_gen = gen + 1;
+        let (seq, page_size, prev_gens) = {
+            let m = self.meta.read().unwrap();
+            (m.seq, m.page_size, m.live_gens())
+        };
+        let new_gen = prev_gens.iter().max().copied().unwrap_or(0) + 1;
         let mut prev = String::new(); let mut first = true;
         let checked = users.map(move |u| {
             if !first && u.name.as_ref() <= prev.as_str() {
@@ -740,18 +1033,18 @@ impl PagedStore {
             Ok(u)
         });
         let count = Self::write_generation(&self.dir, new_gen, page_size, checked)?;
-        write_manifest(&self.dir, new_gen, seq, count, page_size)?;
+        write_manifest(&self.dir, &Manifest { gen: new_gen, seq, base_count: count,
+            page_size, logical_count: count, segments: Vec::new() })?;
         w.set_len(0).map_err(|e| e.to_string())?; w.sync_all().map_err(|e| e.to_string())?;
         drop(w);
         let (pages, directory) = Self::load_directory(&self.dir, new_gen, page_size)?;
         { let mut m = self.meta.write().unwrap();
           m.gen = new_gen; m.base_count = count; m.pages = pages; m.directory = directory;
-          m.overlay.clear(); m.delta = 0; m.checkpoints += 1; }
+          m.segments.clear(); m.overlay.clear(); m.delta = 0; m.checkpoints += 1; }
         self.cache.lock().unwrap().clear();
-        if gen >= 1 {
-            let _ = fs::remove_file(self.dir.join(data_name(gen - 1)));
-            let _ = fs::remove_file(self.dir.join(token_name(gen - 1)));
-        }
+        let mut keep = prev_gens;
+        keep.insert(new_gen);
+        cleanup_gens(&self.dir, &keep);
         fsync_dir(&self.dir)?;
         Ok(count)
     }
@@ -762,11 +1055,15 @@ impl PagedStore {
     fn write_generation<I: Iterator<Item = Result<User, String>>>(
         dir: &Path, gen: u64, page_size: usize, users: I) -> Result<u64, String> {
         let data_tmp = dir.join(format!("data.{gen}.tmp"));
-        let tok_unsorted = dir.join(format!("token.{gen}.unsorted"));
+        let tok_unsorted = dir.join(format!("token.{gen}.unsorted")); // legacy cleanup path
         let result = (|| -> Result<u64, String> {
             let mut df = BufWriter::new(create600(&data_tmp)?);
             df.write_all(&[0u8; 64]).map_err(|e| e.to_string())?; // header placeholder
-            let mut tf = BufWriter::new(create600(&tok_unsorted)?);
+            // Token entries buffered in bounded chunks, sorted in RAM,
+            // written as runs: saves one full token-index write pass
+            // versus unsorted-file + external sort (Phase IV WA fix).
+            let mut tok_chunk: Vec<[u8; TOK_ENTRY]> = Vec::with_capacity(SORT_CHUNK);
+            let mut tok_runs: Vec<PathBuf> = Vec::new();
             let mut page: Vec<u8> = Vec::with_capacity(page_size);
             let mut page_count = 0u16;
             let mut directory: Vec<([u8; 24], [u8; 24], u64)> = Vec::new();
@@ -810,7 +1107,18 @@ impl PagedStore {
                 let mut e = [0u8; TOK_ENTRY];
                 e[..32].copy_from_slice(&tok); e[32] = u.name.len() as u8;
                 e[33..33 + u.name.len()].copy_from_slice(u.name.as_bytes());
-                tf.write_all(&e).map_err(|e| e.to_string())?;
+                tok_chunk.push(e);
+                if tok_chunk.len() >= SORT_CHUNK {
+                    tok_chunk.sort();
+                    let rp = dir.join(format!("token.{gen}.run{}", tok_runs.len()));
+                    let mut f = BufWriter::new(create600(&rp)?);
+                    for e in &tok_chunk { f.write_all(e).map_err(|e| e.to_string())?; }
+                    f.flush().map_err(|e| e.to_string())?;
+                    f.into_inner().map_err(|e| e.to_string())?
+                        .sync_all().map_err(|e| e.to_string())?;
+                    tok_runs.push(rp);
+                    tok_chunk.clear();
+                }
             }
             flush(&mut df, &mut page, &mut page_count)?;
             let pages = directory.len() as u64;
@@ -822,7 +1130,6 @@ impl PagedStore {
                 df.write_all(&e).map_err(|e| e.to_string())?;
             }
             df.flush().map_err(|e| e.to_string())?;
-            tf.flush().map_err(|e| e.to_string())?;
             // Header last, then fsync both files.
             let mut hdr = [0u8; 64];
             hdr[0..8].copy_from_slice(DATA_MAGIC);
@@ -835,11 +1142,8 @@ impl PagedStore {
             raw.write_all(&hdr).map_err(|e| e.to_string())?;
             raw.sync_all().map_err(|e| e.to_string())?;
             drop(raw);
-            let tf_raw = tf.into_inner().map_err(|e| e.to_string())?;
-            tf_raw.sync_all().map_err(|e| e.to_string())?;
-            drop(tf_raw);
-            // External sort token entries into token.<gen>.tmp
-            Self::external_sort_token(dir, gen, &tok_unsorted, count)?;
+            // Merge token runs (+ final in-RAM chunk) into token.<gen>.tmp
+            Self::merge_token_runs(dir, gen, tok_runs, tok_chunk)?;
             fs::rename(&data_tmp, dir.join(data_name(gen))).map_err(|e| e.to_string())?;
             fs::rename(dir.join(format!("token.{gen}.tmp")), dir.join(token_name(gen))).map_err(|e| e.to_string())?;
             let _ = fs::remove_file(&tok_unsorted);
@@ -854,47 +1158,32 @@ impl PagedStore {
         result
     }
 
-    fn external_sort_token(dir: &Path, gen: u64, unsorted: &Path, count: u64) -> Result<(), String> {
+    fn merge_token_runs(dir: &Path, gen: u64, run_paths: Vec<PathBuf>,
+                        mut last_chunk: Vec<[u8; TOK_ENTRY]>) -> Result<(), String> {
         let out_path = dir.join(format!("token.{gen}.tmp"));
-        if count as usize <= SORT_CHUNK {
-            let data = fs::read(unsorted).map_err(|e| e.to_string())?;
-            let mut entries: Vec<[u8; TOK_ENTRY]> = data.chunks_exact(TOK_ENTRY)
-                .map(|c| c.try_into().unwrap()).collect();
-            entries.sort();
+        last_chunk.sort();
+        if run_paths.is_empty() {
+            for w in last_chunk.windows(2) {
+                if w[0][..32] == w[1][..32] {
+                    return Err("duplicate token in generation (token uniqueness violated)".into());
+                }
+            }
             let mut f = BufWriter::new(create600(&out_path)?);
-            for e in &entries { f.write_all(e).map_err(|e| e.to_string())?; }
+            for e in &last_chunk { f.write_all(e).map_err(|e| e.to_string())?; }
             f.flush().map_err(|e| e.to_string())?;
             f.into_inner().map_err(|e| e.to_string())?.sync_all().map_err(|e| e.to_string())?;
             return Ok(());
         }
-        // Chunked runs + k-way merge, bounded RAM.
-        let mut src = BufReader::new(File::open(unsorted).map_err(|e| e.to_string())?);
-        let mut run_paths = Vec::new();
-        let mut remaining = count;
-        let mut run_idx = 0;
-        while remaining > 0 {
-            let take = (remaining as usize).min(SORT_CHUNK);
-            let mut entries: Vec<[u8; TOK_ENTRY]> = Vec::with_capacity(take);
-            for _ in 0..take {
-                let mut e = [0u8; TOK_ENTRY];
-                src.read_exact(&mut e).map_err(|e| e.to_string())?;
-                entries.push(e);
-            }
-            entries.sort();
-            let rp = dir.join(format!("token.{gen}.run{run_idx}"));
-            let mut f = BufWriter::new(create600(&rp)?);
-            for e in &entries { f.write_all(e).map_err(|e| e.to_string())?; }
-            f.flush().map_err(|e| e.to_string())?;
-            run_paths.push(rp); remaining -= take as u64; run_idx += 1;
-        }
-        drop(src);
         let mut readers: Vec<BufReader<File>> = run_paths.iter()
-            .map(|p| File::open(p).map(BufReader::new)).collect::<Result<_, _>>().map_err(|e| e.to_string())?;
+            .map(|p| File::open(p).map(BufReader::new)).collect::<Result<_, _>>()
+            .map_err(|e| e.to_string())?;
         let mut heads: Vec<Option<[u8; TOK_ENTRY]>> = readers.iter_mut().map(|r| {
             let mut e = [0u8; TOK_ENTRY];
             r.read_exact(&mut e).ok().map(|_| e)
         }).collect();
+        let mut chunk_iter = last_chunk.into_iter().peekable();
         let mut out = BufWriter::new(create600(&out_path)?);
+        let mut prev_entry: Option<[u8; TOK_ENTRY]> = None;
         loop {
             let mut best: Option<usize> = None;
             for (i, h) in heads.iter().enumerate() {
@@ -902,10 +1191,29 @@ impl PagedStore {
                     if best.map_or(true, |b| e < &heads[b].unwrap()) { best = Some(i); }
                 }
             }
-            let Some(b) = best else { break };
-            out.write_all(&heads[b].unwrap()).map_err(|e| e.to_string())?;
-            let mut e = [0u8; TOK_ENTRY];
-            heads[b] = readers[b].read_exact(&mut e).ok().map(|_| e);
+            let from_chunk = match (best, chunk_iter.peek()) {
+                (None, None) => break,
+                (None, Some(_)) => true,
+                (Some(_), None) => false,
+                (Some(b), Some(c)) => c < &heads[b].unwrap(),
+            };
+            let entry = if from_chunk {
+                chunk_iter.next().unwrap()
+            } else {
+                let b = best.unwrap();
+                let e = heads[b].unwrap();
+                let mut ne = [0u8; TOK_ENTRY];
+                heads[b] = readers[b].read_exact(&mut ne).ok().map(|_| ne);
+                e
+            };
+            if let Some(prev) = &prev_entry {
+                if prev[..32] == entry[..32] {
+                    for p in &run_paths { let _ = fs::remove_file(p); }
+                    return Err("duplicate token in generation (token uniqueness violated)".into());
+                }
+            }
+            prev_entry = Some(entry);
+            out.write_all(&entry).map_err(|e| e.to_string())?;
         }
         out.flush().map_err(|e| e.to_string())?;
         out.into_inner().map_err(|e| e.to_string())?.sync_all().map_err(|e| e.to_string())?;
@@ -913,39 +1221,75 @@ impl PagedStore {
         Ok(())
     }
 
-    /// Streaming iteration in name order; callback may stop early.
+    /// Streaming iteration in name order across base + segments +
+    /// overlay (newest wins); callback may stop early.
     pub fn for_each<F: FnMut(&User) -> bool>(&self, mut f: F) -> Result<u64, String> {
-        let (gen, page_size, pages, overlay) = {
+        // Reuse compaction merge logic via a snapshot of sources:
+        // collect through get() would be O(n log n); instead merge
+        // page streams directly, mirroring compact().
+        let (page_size, sources, tombs, overlay) = {
             let m = self.meta.read().unwrap();
-            (m.gen, m.page_size, m.pages, m.overlay.clone())
+            let mut sources = vec![(m.gen, m.pages)];
+            sources.extend(m.segments.iter().map(|s| (s.gen, s.pages)));
+            let mut tombs = vec![Vec::new()];
+            tombs.extend(m.segments.iter().map(|s| s.tombstones.clone()));
+            (m.page_size, sources, tombs, m.overlay.clone())
         };
+        struct Src { gen: u64, pages: u64, page_no: u64, buf: VecDeque<User>,
+                     tombs: Vec<String>, tomb_pos: usize }
+        let mut srcs: Vec<Src> = sources.iter().zip(tombs)
+            .map(|((g, p), t)| Src { gen: *g, pages: *p, page_no: 0,
+                 buf: VecDeque::new(), tombs: t, tomb_pos: 0 }).collect();
         let mut overlay_iter = overlay.into_iter().peekable();
         let mut seen = 0u64;
-        let mut page_no = 0u64;
-        let mut base: VecDeque<User> = VecDeque::new();
         loop {
-            if base.is_empty() && page_no < pages {
-                base = self.read_page_users(gen, page_size, page_no)?.into(); page_no += 1;
+            for src in srcs.iter_mut() {
+                while src.buf.is_empty() && src.page_no < src.pages {
+                    src.buf = self.read_page_users(src.gen, page_size, src.page_no, src.pages)?.into();
+                    src.page_no += 1;
+                }
             }
-            let base_name = base.front().map(|u| u.name.to_string());
-            let over_name = overlay_iter.peek().map(|(n, _)| n.clone());
-            match (base_name, over_name) {
-                (None, None) => break,
-                (Some(_), None) => { let u = base.pop_front().unwrap(); seen += 1; if !f(&u) { break; } }
-                (None, Some(_)) => { let (_, e) = overlay_iter.next().unwrap();
-                    if let OverlayEntry::Put(u, _) = e { seen += 1; if !f(&u) { break; } } }
-                (Some(bname), Some(oname)) => {
-                    if bname.as_str() < oname.as_str() {
-                        let u = base.pop_front().unwrap(); seen += 1; if !f(&u) { break; }
-                    } else if bname == oname {
-                        base.pop_front();
-                        let (_, e) = overlay_iter.next().unwrap();
-                        if let OverlayEntry::Put(u, _) = e { seen += 1; if !f(&u) { break; } }
-                    } else {
-                        let (_, e) = overlay_iter.next().unwrap();
-                        if let OverlayEntry::Put(u, _) = e { seen += 1; if !f(&u) { break; } }
+            let mut min_name: Option<String> = None;
+            for src in &srcs {
+                if let Some(u) = src.buf.front() {
+                    if min_name.as_deref().map_or(true, |m| u.name.as_ref() < m) {
+                        min_name = Some(u.name.to_string());
                     }
                 }
+                if let Some(t) = src.tombs.get(src.tomb_pos) {
+                    if min_name.as_deref().map_or(true, |m| t.as_str() < m) {
+                        min_name = Some(t.clone());
+                    }
+                }
+            }
+            if let Some((n, _)) = overlay_iter.peek() {
+                if min_name.as_deref().map_or(true, |m| n.as_str() < m) {
+                    min_name = Some(n.clone());
+                }
+            }
+            let Some(name) = min_name else { break };
+            let mut winner: Option<User> = None;
+            let mut decided = false;
+            if let Some((n, _)) = overlay_iter.peek() {
+                if *n == name {
+                    let (_, e) = overlay_iter.next().unwrap();
+                    if let OverlayEntry::Put(u, _) = e { winner = Some(u); }
+                    decided = true;
+                }
+            }
+            for src in srcs.iter_mut().rev() {
+                let has_tomb = src.tombs.get(src.tomb_pos).map_or(false, |t| *t == name);
+                let has_put = src.buf.front().map_or(false, |u| u.name.as_ref() == name.as_str());
+                if has_tomb { src.tomb_pos += 1; }
+                let put = if has_put { src.buf.pop_front() } else { None };
+                if !decided && (has_tomb || has_put) {
+                    winner = if has_tomb { None } else { put };
+                    decided = true;
+                }
+            }
+            if let Some(u) = winner {
+                seen += 1;
+                if !f(&u) { break; }
             }
         }
         Ok(seen)
@@ -954,9 +1298,20 @@ impl PagedStore {
     pub fn backup_to(&self, dest_dir: &Path) -> Result<(), String> {
         self.checkpoint()?;
         fs::create_dir_all(dest_dir).map_err(|e| e.to_string())?;
-        let m = self.meta.read().unwrap();
-        for name in [data_name(m.gen), token_name(m.gen), "manifest.gs".to_string()] {
-            let data = fs::read(self.dir.join(&name)).map_err(|e| e.to_string())?;
+        let names: Vec<String> = {
+            let m = self.meta.read().unwrap();
+            let mut v = vec![data_name(m.gen), token_name(m.gen), "manifest.gs".to_string()];
+            for s in &m.segments {
+                v.push(data_name(s.gen));
+                v.push(token_name(s.gen));
+                v.push(tomb_name(s.gen));
+            }
+            v
+        };
+        for name in names {
+            let src = self.dir.join(&name);
+            if !src.exists() { continue; }
+            let data = fs::read(&src).map_err(|e| e.to_string())?;
             let mut f = create600(&dest_dir.join(&name))?;
             f.write_all(&data).map_err(|e| e.to_string())?;
             f.sync_all().map_err(|e| e.to_string())?;
