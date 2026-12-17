@@ -72,10 +72,10 @@ impl Store for JsonStore {
         self.persist()
     }
     fn get(&mut self, name: &str) -> Option<User> {
-        self.users.iter().find(|u| u.name == name).cloned()
+        self.users.iter().find(|u| &*u.name == name).cloned()
     }
     fn add_traffic(&mut self, name: &str, up: u64, down: u64) -> Result<(), String> {
-        let u = self.users.iter_mut().find(|u| u.name == name).ok_or("no user")?;
+        let u = self.users.iter_mut().find(|u| &*u.name == name).ok_or("no user")?;
         u.up_bytes += up;
         u.down_bytes += down;
         u.used_bytes = u.up_bytes + u.down_bytes;
@@ -95,6 +95,14 @@ pub struct SqliteStore {
     dir: PathBuf,
 }
 impl SqliteStore {
+    pub fn open_tuned(dir: &Path) -> Result<Self, String> {
+        let s = Self::open(dir, true)?;
+        s.conn.execute_batch(
+            "PRAGMA cache_size=-64; PRAGMA mmap_size=0; PRAGMA temp_store=MEMORY;
+             PRAGMA wal_autocheckpoint=100; PRAGMA synchronous=FULL;",
+        ).map_err(|e| e.to_string())?;
+        Ok(s)
+    }
     pub fn open(dir: &Path, wal: bool) -> Result<Self, String> {
         fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         let conn = rusqlite::Connection::open(dir.join("users.db")).map_err(|e| e.to_string())?;
@@ -200,7 +208,7 @@ impl Store for RedbStore {
         {
             let mut t = txn.open_table(TABLE).map_err(|e| e.to_string())?;
             for u in users {
-                t.insert(u.name.as_str(), user_to_bytes(u).as_slice()).map_err(|e| e.to_string())?;
+                t.insert(&*u.name, user_to_bytes(u).as_slice()).map_err(|e| e.to_string())?;
             }
         }
         txn.commit().map_err(|e| e.to_string())
@@ -219,7 +227,7 @@ impl Store for RedbStore {
         let txn = self.db.begin_write().map_err(|e| e.to_string())?;
         {
             let mut t = txn.open_table(TABLE).map_err(|e| e.to_string())?;
-            t.insert(u.name.as_str(), user_to_bytes(&u).as_slice()).map_err(|e| e.to_string())?;
+            t.insert(&*u.name, user_to_bytes(&u).as_slice()).map_err(|e| e.to_string())?;
         }
         txn.commit().map_err(|e| e.to_string())
     }

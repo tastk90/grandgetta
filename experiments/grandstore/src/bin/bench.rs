@@ -88,7 +88,7 @@ fn main() {
             let mut hs = Vec::new();
             for c in 0..10 {
                 let sh = shared.clone();
-                let names: Vec<String> = (0..20).map(|i| users[(c * 20 + i) % n.max(1)].name.clone()).collect();
+                let names: Vec<String> = (0..20).map(|i| users[(c * 20 + i) % n.max(1)].name.to_string()).collect();
                 hs.push(std::thread::spawn(move || {
                     for name in &names {
                         sh.lock().unwrap().add_traffic(name, 1, 1).unwrap();
@@ -105,7 +105,7 @@ fn main() {
         for c in 0..10 {
             let engine2 = engine.clone();
             let dir2 = dir.clone();
-            let names: Vec<String> = (0..20).map(|i| users[(c * 20 + i) % n.max(1)].name.clone()).collect();
+            let names: Vec<String> = (0..20).map(|i| users[(c * 20 + i) % n.max(1)].name.to_string()).collect();
             handles.push(std::thread::spawn(move || {
                 // sqlite/redb/fjall/grandstore support multi-handle; json
                 // reopening would race, so json threads still open separate
