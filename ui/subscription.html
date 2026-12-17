@@ -17,13 +17,14 @@ table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:9px 8px;b
 .note{background:#e6f4ff;border:1px solid #91caff;border-radius:8px;padding:14px 18px;font-size:14px;line-height:2}
 </style>
 <main>
-<h1>Grandgetta — اشتراک من</h1>
+<h1>Grandgetta — اشتراک من</h1><div data-ad-place="sub_title"></div>
 <div class="note">صفحهٔ اشتراک و پنل، <b>UI اصلی ثنایی (3x-ui)</b> است — دقیقاً همان که داخل خود 3x-ui هست، بدون تم سفارشی، تا UI نهایی Grandgetta طراحی شود. این صفحه فقط فهرست زندهٔ کانفیگ‌ها در حالت بدون‌روت/هاست اشتراکی است.</div>
 <section class="card"><h2>کانفیگ‌های دقیق ۱۵</h2>
 <p class="mut">گروه <b>auto</b> اول ساب است و هر ۱۵ کانفیگ داخلش هستند؛ سریع‌ترین مسیر سالم روی شبکهٔ فعلی خودش انتخاب می‌شود.</p>
 <table><thead><tr><th>نام</th><th>کشور</th><th>پروتکل</th><th>نقش</th></tr></thead><tbody id="rows"><tr><td colspan="4">در حال بارگذاری…</td></tr></tbody></table>
 </section>
 </main>
+<div data-ad-place="sub"></div>
 <section class="card"><h2>مصرف من</h2><p class="mut" id="me">در حال بارگذاری…</p></section>
 <script>
 // User token arrives in the URL fragment (#token=...) so it never
@@ -44,4 +45,4 @@ fetch('/api/configs15', {headers: hdr}).then(r => { if (!r.ok) throw 0; return r
   '<tr><td>' + esc(x.name_fa) + '</td><td>' + esc(x.country) + '</td><td>' +
   esc(x.protocol) + '/' + esc(x.transport) + '</td><td>' + esc(x.role) + '</td></tr>').join('');
 }).catch(() => { document.getElementById('rows').innerHTML = '<tr><td colspan="4">کانفیگ‌ها در دسترس نیست (توکن را بررسی کنید)</td></tr>'; });
-</script></html>
+</script><script src="/ads.js" defer></script></html>
