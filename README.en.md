@@ -108,8 +108,7 @@ clients ──► Xray / sing-box (external engines, carry the traffic)
   plainly:** the panel UI currently shipped is the original Sanaei
   3x-ui panel UI, exactly as shipped inside 3x-ui, until the final
   Grandgetta UI is designed. `docs/index.html` is only the intro /
-  project page, not the panel UI. The maintainer's DLN Liquid Circle
-  design is the target for that final UI and, once adopted, is to be
+  project page, not the panel UI. The maintainer's target design is for that final UI and, once adopted, is to be
   kept verbatim — it is not the UI shipped today, and contributors
   must not redesign or replace the panel UI without explicit
   maintainer approval.
