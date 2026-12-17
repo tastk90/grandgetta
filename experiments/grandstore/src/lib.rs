@@ -8,6 +8,8 @@
 //! silent discard of committed data. Single writer (Mutex), concurrent
 //! readers (RwLock over the in-memory index).
 
+pub mod paged;
+
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};

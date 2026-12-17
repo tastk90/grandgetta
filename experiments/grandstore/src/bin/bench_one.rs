@@ -8,6 +8,7 @@
 #[path = "../engines.rs"]
 mod engines;
 use engines::*;
+use grandstore_experiment::paged::{PagedConfig, PagedStore};
 use grandstore_experiment::{GrandStore, Op, User};
 use std::fs;
 use std::path::Path;
@@ -40,7 +41,8 @@ fn main() {
     let dir = Path::new(&a[4]);
     let _ = fs::remove_dir_all(dir);
     fs::create_dir_all(dir).unwrap();
-    let users: Vec<User> = (0..n).map(User::synthetic).collect();
+    let paged = engine.starts_with("grandstore-paged");
+    let users: Vec<User> = if paged { Vec::new() } else { (0..n).map(User::synthetic).collect() };
 
     let cpu0 = cpu_ms();
     let t = Instant::now();
@@ -48,6 +50,63 @@ fn main() {
     let mut lat: Vec<f64> = Vec::new();
     let wb0;
     let disk;
+    if paged {
+        let cache_mb: usize = std::env::var("GS_CACHE_MB").ok().and_then(|v| v.parse().ok()).unwrap_or(8);
+        let cfg = PagedConfig { cache_bytes: cache_mb * 1024 * 1024,
+            page_size: if engine.ends_with("8k") { 8192 } else { 4096 }, overlay_cap: 8192 };
+        let (gs, _) = PagedStore::open(dir, cfg).unwrap();
+        gs.bulk_import_sorted((0..n).map(User::synthetic)).unwrap();
+        let seed_ms = t.elapsed().as_secs_f64() * 1e3;
+        wb0 = write_bytes();
+        let tu = Instant::now();
+        if engine.contains("group") {
+            let mut done = 0;
+            while done < ops {
+                let batch: Vec<Vec<Op>> = (0..50.min(ops - done))
+                    .map(|i| vec![Op::AddTraffic(format!("user{:06}", (done + i) % n), 100, 200)]).collect();
+                let tb = Instant::now();
+                gs.transact_batch(&batch).unwrap();
+                let per = tb.elapsed().as_secs_f64() * 1e3 / batch.len() as f64;
+                for _ in &batch { lat.push(per); }
+                done += batch.len();
+            }
+        } else {
+            for i in 0..ops {
+                let t1 = Instant::now();
+                gs.transact(&[Op::AddTraffic(format!("user{:06}", i % n), 100, 200)]).unwrap();
+                lat.push(t1.elapsed().as_secs_f64() * 1e3);
+            }
+        }
+        let upd_s = tu.elapsed().as_secs_f64();
+        // Warm token lookup, then process-cold lookup after reopen.
+        let mut lk = Vec::new();
+        for i in 0..1000.min(n) {
+            let u = User::synthetic(i * 997 % n);
+            let t1 = Instant::now();
+            std::hint::black_box(gs.get_by_token_hash(&u.token_sha256).unwrap());
+            lk.push(t1.elapsed().as_secs_f64() * 1e6);
+        }
+        lk.sort_by(|x, y| x.partial_cmp(y).unwrap());
+        let warm_us = percentile(&lk, 0.5);
+        disk = dir_bytes(dir);
+        drop(gs);
+        let t2 = Instant::now();
+        let (gs, _) = PagedStore::open(dir, cfg).unwrap();
+        let startup_ms = t2.elapsed().as_secs_f64() * 1e3;
+        assert_eq!(gs.len(), n as u64);
+        let mut cold = Vec::new();
+        for i in 0..200.min(n) {
+            let u = User::synthetic(i * 499979 % n);
+            let t1 = Instant::now();
+            std::hint::black_box(gs.get_by_token_hash(&u.token_sha256).unwrap());
+            cold.push(t1.elapsed().as_secs_f64() * 1e6);
+        }
+        cold.sort_by(|x, y| x.partial_cmp(y).unwrap());
+        eprintln!("paged_extra engine={engine} users={n} warm_lookup_us={warm_us:.1} cold_lookup_us={:.1} stats={:?}",
+            percentile(&cold, 0.5), gs.stats());
+        report(engine, n, seed_ms, &mut lat, warm_us, ops as f64 / upd_s, disk, wb0, ops, startup_ms, cpu0);
+        return;
+    }
     if engine == "grandstore" || engine == "grandstore-group" {
         let (gs, _) = GrandStore::open(dir).unwrap();
         for chunk in users.chunks(1000) {
