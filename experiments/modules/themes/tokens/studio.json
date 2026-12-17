@@ -1,0 +1,122 @@
+{
+ "schemaVersion": 1,
+ "meta": {
+  "name": "studio",
+  "displayName": "Studio",
+  "description": "Warm workshop prototype tokens",
+  "author": "Grandgetta prototype"
+ },
+ "defaultVariant": "light",
+ "variants": {
+  "light": {
+   "colors": {
+    "bg": "#faf6f0",
+    "surface": "#ffffff",
+    "surfaceMuted": "#f1e6d8",
+    "text": "#2b2118",
+    "muted": "#6b5847",
+    "accent": "#9c3d0e",
+    "onAccent": "#ffffff",
+    "border": "#ddcbb6",
+    "success": "#2e6b34",
+    "warning": "#8a5a00",
+    "danger": "#b3261e",
+    "focus": "#9c3d0e"
+   },
+   "typography": {
+    "fontFamily": "system-sans",
+    "fontSizeBasePx": 16,
+    "lineHeight": 1.6,
+    "headingWeight": 800,
+    "bodyWeight": 400,
+    "letterSpacingEm": -0.01
+   },
+   "spacing": {
+    "unitPx": 5
+   },
+   "radius": {
+    "sm": 6,
+    "md": 12,
+    "lg": 18
+   },
+   "shadows": {
+    "sm": {
+     "xPx": 0,
+     "yPx": 2,
+     "blurPx": 10,
+     "spreadPx": 0,
+     "color": "#5c3a1e",
+     "alpha": 0.14
+    },
+    "md": {
+     "xPx": 0,
+     "yPx": 4,
+     "blurPx": 24,
+     "spreadPx": 0,
+     "color": "#5c3a1e",
+     "alpha": 0.14
+    }
+   },
+   "animation": {
+    "durationMs": 200,
+    "easing": "ease"
+   },
+   "density": "comfortable"
+  },
+  "dark": {
+   "colors": {
+    "bg": "#1c1510",
+    "surface": "#2a2019",
+    "surfaceMuted": "#382b20",
+    "text": "#f7ead9",
+    "muted": "#cbb59c",
+    "accent": "#ff9a5c",
+    "onAccent": "#2b1400",
+    "border": "#54402e",
+    "success": "#7fd08f",
+    "warning": "#ffcf6b",
+    "danger": "#ff9d94",
+    "focus": "#ffb27d"
+   },
+   "typography": {
+    "fontFamily": "system-sans",
+    "fontSizeBasePx": 16,
+    "lineHeight": 1.6,
+    "headingWeight": 800,
+    "bodyWeight": 400,
+    "letterSpacingEm": -0.01
+   },
+   "spacing": {
+    "unitPx": 5
+   },
+   "radius": {
+    "sm": 6,
+    "md": 12,
+    "lg": 18
+   },
+   "shadows": {
+    "sm": {
+     "xPx": 0,
+     "yPx": 2,
+     "blurPx": 10,
+     "spreadPx": 0,
+     "color": "#000000",
+     "alpha": 0.45
+    },
+    "md": {
+     "xPx": 0,
+     "yPx": 4,
+     "blurPx": 24,
+     "spreadPx": 0,
+     "color": "#000000",
+     "alpha": 0.45
+    }
+   },
+   "animation": {
+    "durationMs": 200,
+    "easing": "ease"
+   },
+   "density": "comfortable"
+  }
+ }
+}

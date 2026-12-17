@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Terminal — Grandgetta theme prototype (mock data)</title>
+<link rel="stylesheet" href="shared/base.css">
+</head>
+<body>
+<div id="app">Loading prototype…</div>
+<script type="application/json" data-theme-tokens>
+{
+ "schemaVersion": 1,
+ "meta": {
+  "name": "terminal",
+  "displayName": "Terminal",
+  "description": "Monospace console prototype tokens",
+  "author": "Grandgetta prototype"
+ },
+ "defaultVariant": "dark",
+ "variants": {
+  "light": {
+   "colors": {
+    "bg": "#f4f7f0",
+    "surface": "#ffffff",
+    "surfaceMuted": "#e2ead9",
+    "text": "#14240f",
+    "muted": "#43573a",
+    "accent": "#1d6b1d",
+    "onAccent": "#ffffff",
+    "border": "#b9c9ad",
+    "success": "#1d6b1d",
+    "warning": "#7a5200",
+    "danger": "#a61c1c",
+    "focus": "#1d6b1d"
+   },
+   "typography": {
+    "fontFamily": "ui-monospace",
+    "fontSizeBasePx": 14,
+    "lineHeight": 1.45,
+    "headingWeight": 700,
+    "bodyWeight": 400,
+    "letterSpacingEm": 0.01
+   },
+   "spacing": {
+    "unitPx": 3
+   },
+   "radius": {
+    "sm": 2,
+    "md": 4,
+    "lg": 6
+   },
+   "shadows": {
+    "sm": {
+     "xPx": 0,
+     "yPx": 1,
+     "blurPx": 2,
+     "spreadPx": 0,
+     "color": "#14240f",
+     "alpha": 0.12
+    },
+    "md": {
+     "xPx": 0,
+     "yPx": 2,
+     "blurPx": 6,
+     "spreadPx": 0,
+     "color": "#14240f",
+     "alpha": 0.12
+    }
+   },
+   "animation": {
+    "durationMs": 80,
+    "easing": "linear"
+   },
+   "density": "compact"
+  },
+  "dark": {
+   "colors": {
+    "bg": "#050805",
+    "surface": "#0b120b",
+    "surfaceMuted": "#142014",
+    "text": "#c8f7c5",
+    "muted": "#8fbf8a",
+    "accent": "#39d353",
+    "onAccent": "#031207",
+    "border": "#244024",
+    "success": "#39d353",
+    "warning": "#e3b341",
+    "danger": "#ff7b72",
+    "focus": "#39d353"
+   },
+   "typography": {
+    "fontFamily": "ui-monospace",
+    "fontSizeBasePx": 14,
+    "lineHeight": 1.45,
+    "headingWeight": 700,
+    "bodyWeight": 400,
+    "letterSpacingEm": 0.01
+   },
+   "spacing": {
+    "unitPx": 3
+   },
+   "radius": {
+    "sm": 2,
+    "md": 4,
+    "lg": 6
+   },
+   "shadows": {
+    "sm": {
+     "xPx": 0,
+     "yPx": 1,
+     "blurPx": 2,
+     "spreadPx": 0,
+     "color": "#000000",
+     "alpha": 0.5
+    },
+    "md": {
+     "xPx": 0,
+     "yPx": 2,
+     "blurPx": 6,
+     "spreadPx": 0,
+     "color": "#000000",
+     "alpha": 0.5
+    }
+   },
+   "animation": {
+    "durationMs": 80,
+    "easing": "linear"
+   },
+   "density": "compact"
+  }
+ }
+}
+</script>
+<script src="../theme-import/validator.js"></script>
+<script src="shared/mock-api.js"></script>
+<script src="shared/renderer.js"></script>
+</body>
+</html>

@@ -1,0 +1,122 @@
+{
+ "schemaVersion": 1,
+ "meta": {
+  "name": "forest-ai-example",
+  "displayName": "Forest AI Example",
+  "description": "Example theme as an external AI assistant might emit it",
+  "author": "Example AI assistant"
+ },
+ "defaultVariant": "light",
+ "variants": {
+  "light": {
+   "colors": {
+    "bg": "#f2f7f4",
+    "surface": "#ffffff",
+    "surfaceMuted": "#dcebe2",
+    "text": "#12241a",
+    "muted": "#42584a",
+    "accent": "#0f6b4f",
+    "onAccent": "#ffffff",
+    "border": "#bcd2c4",
+    "success": "#0f6b4f",
+    "warning": "#8a5a00",
+    "danger": "#b3261e",
+    "focus": "#0f6b4f"
+   },
+   "typography": {
+    "fontFamily": "system-sans",
+    "fontSizeBasePx": 16,
+    "lineHeight": 1.6,
+    "headingWeight": 800,
+    "bodyWeight": 400,
+    "letterSpacingEm": -0.01
+   },
+   "spacing": {
+    "unitPx": 5
+   },
+   "radius": {
+    "sm": 6,
+    "md": 12,
+    "lg": 18
+   },
+   "shadows": {
+    "sm": {
+     "xPx": 0,
+     "yPx": 2,
+     "blurPx": 10,
+     "spreadPx": 0,
+     "color": "#5c3a1e",
+     "alpha": 0.14
+    },
+    "md": {
+     "xPx": 0,
+     "yPx": 4,
+     "blurPx": 24,
+     "spreadPx": 0,
+     "color": "#5c3a1e",
+     "alpha": 0.14
+    }
+   },
+   "animation": {
+    "durationMs": 200,
+    "easing": "ease"
+   },
+   "density": "comfortable"
+  },
+  "dark": {
+   "colors": {
+    "bg": "#0c1a14",
+    "surface": "#14261d",
+    "surfaceMuted": "#1d3529",
+    "text": "#e6f4ec",
+    "muted": "#a9c6b4",
+    "accent": "#4fd1a5",
+    "onAccent": "#06231a",
+    "border": "#2c4a3a",
+    "success": "#4fd1a5",
+    "warning": "#ffcf6b",
+    "danger": "#ff9d94",
+    "focus": "#7fe3c0"
+   },
+   "typography": {
+    "fontFamily": "system-sans",
+    "fontSizeBasePx": 16,
+    "lineHeight": 1.6,
+    "headingWeight": 800,
+    "bodyWeight": 400,
+    "letterSpacingEm": -0.01
+   },
+   "spacing": {
+    "unitPx": 5
+   },
+   "radius": {
+    "sm": 6,
+    "md": 12,
+    "lg": 18
+   },
+   "shadows": {
+    "sm": {
+     "xPx": 0,
+     "yPx": 2,
+     "blurPx": 10,
+     "spreadPx": 0,
+     "color": "#000000",
+     "alpha": 0.45
+    },
+    "md": {
+     "xPx": 0,
+     "yPx": 4,
+     "blurPx": 24,
+     "spreadPx": 0,
+     "color": "#000000",
+     "alpha": 0.45
+    }
+   },
+   "animation": {
+    "durationMs": 200,
+    "easing": "ease"
+   },
+   "density": "comfortable"
+  }
+ }
+}
