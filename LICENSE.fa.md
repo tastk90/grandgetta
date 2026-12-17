@@ -1,6 +1,6 @@
 # Grandgetta v1 — License: کاملاً رایگان برای همه
 
-ساختهٔ **Gak** — ![Gak](assets/gak.png)
+ساختهٔ **Gak** — ![Gak](assets/grandgetta.webp)
 
 ## همه‌چیز رایگان است
 Grandgetta برای **همه** رایگان است: شخصی، خانوادگی، تجاری و فروش —

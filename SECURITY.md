@@ -25,7 +25,10 @@ Report privately, in this order of preference:
    https://github.com/tastk90/grandgetta/security/advisories/new
    (the "Report a vulnerability" button under the repository's Security
    tab). This keeps the report, the fix, and the eventual advisory in
-   one private place.
+   one private place. Note: this route only works once private
+   vulnerability reporting / Security Advisories are activated in the
+   repository settings; if the link 404s, use route 2 instead and say
+   the private route was unavailable.
 2. If that route is unavailable, contact the owner-maintainer (Gak)
    privately through GitHub: https://github.com/tastk90 — say only that
    you have a security report and ask for a private channel; do not put
@@ -85,18 +88,32 @@ access, modify, or exfiltrate other people's data while investigating.
 - Panel secrets (for example `GAK_PANEL_TOKEN`) belong only on your
   server: never in Git, logs, issues, or chat. If one leaks, rotate it;
   deleting the message that contained it is not enough.
-- Release binaries are published with `SHA256SUMS.txt`; the installer
-  refuses downloads it cannot verify.
+- Release binaries are published with `SHA256SUMS.txt`. By default
+  the installer and updater refuse downloads they cannot verify
+  against a checksum. The one explicit escape hatch is
+  `GAK_ALLOW_UNVERIFIED=1`: an operator who sets it accepts an
+  unverified download, with a loud warning, at their own risk. Never
+  set it on someone else's server or in documentation examples.
 - The Go core is experimental and panel-only; it is not a security or
   feature equivalent of the Rust core (open audit items GG-04/GG-71).
   Do not substitute it for the Rust core on a production server.
 
 ## Release integrity
 
-Release assets ship with `SHA256SUMS.txt` (mandatory verification in
-the installer and updater) and GitHub build-provenance attestations:
+Release assets ship with `SHA256SUMS.txt` and GitHub
+build-provenance attestations:
 
     gh attestation verify grandgetta-<version>-linux-x86_64 --repo tastk90/grandgetta
+
+Verification, precisely: checksum verification in the installer and
+updater is mandatory by default, except when the operator explicitly
+sets `GAK_ALLOW_UNVERIFIED=1` (unverified download accepted at their
+own risk, with a warning). Attestation verification is
+**warning-only** when the `gh` CLI is missing or present but
+unauthenticated — the SHA256 is still verified and a warning says
+the attestation was not checked; a failed attestation verification
+refuses the download. Set `GAK_REQUIRE_ATTESTATION=1` to make a
+checked attestation mandatory.
 
 Only tagged public GitHub Releases are releases. Development builds,
 release candidates, and soak-test binaries are experimental artifacts and

@@ -1,6 +1,6 @@
 # Grandgetta v1 — License: fully free for everyone
 
-Created by **Gak** — ![Gak](assets/gak.png)
+Created by **Gak** — ![Gak](assets/grandgetta.webp)
 
 Persian version: [LICENSE.fa.md](LICENSE.fa.md)
 

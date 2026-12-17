@@ -103,9 +103,12 @@ bash tests/benchmark.sh               # measured numbers only; no invented figur
 Notes:
 
 - `tests/acceptance.sh` binds 127.0.0.1 on an ephemeral port and kills
-  its children on exit. Set `GG_OFFLINE=1` to skip its one network check
-  (the GitHub release-asset check), and `GG_SOAK_SECS` to change the soak
-  length.
+  its children on exit. Set `GG_OFFLINE=1` to skip the network-using
+  legs it controls: the GitHub release-asset checksum check (optional
+  skip) and the sing-box tunnel-traffic leg (a mandatory leg — skipped
+  offline it is degraded locally and a FAIL under `GG_STRICT=1`).
+  `GG_SOAK_SECS` changes the short acceptance health-loop length; it
+  is not the real 24-hour soak (`tests/soak.sh`).
 - If you change behavior, add or extend a test that fails without your
   change. A fix without a regression test will be asked for one.
 - Performance claims need `tests/benchmark.sh` output from the machine
@@ -125,10 +128,15 @@ Notes:
   fallback (`go/`) use only the standard library. A new dependency needs
   an issue with measured justification (binary size, RAM, audit surface)
   and maintainer approval before the PR.
-- Do not redesign `docs/index.html`. It is the exact DLN Liquid Circle
-  UI chosen by the maintainer; changes to it need explicit maintainer
-  approval in an issue first. The same applies to replacing the panel UI
-  wholesale.
+- Do not redesign the panel UI or `docs/index.html` without explicit
+  maintainer approval in an issue first. Identity, precisely:
+  `docs/index.html` is the intro / project page, not the panel UI.
+  The panel UI currently shipped is the original Sanaei 3x-ui UI,
+  exactly as shipped inside 3x-ui, until the final Grandgetta UI is
+  designed. DLN Liquid Circle is the maintainer's target design for
+  that final UI and, once adopted, is kept verbatim; it is not the
+  UI shipped today. The same approval rule applies to replacing the
+  panel UI wholesale.
 - No emoji in the UI or README, and please avoid emoji in docs and
   commit messages too.
 - Never commit secrets, tokens, passwords, private keys, real server
@@ -191,9 +199,9 @@ privately through GitHub.
 
 ## Recognition
 
-Contributors are credited by name or GitHub handle in the README
-contributors section and in the release notes of the version their work
-lands in. Testing reports, documentation, translations, and reviews
+Contributors are credited by name or GitHub handle in the release
+notes of the version their work lands in. (There is currently no
+contributors section in the English README; do not link to one.) Testing reports, documentation, translations, and reviews
 count the same as code for this. If your name is missing or wrong, open
 an issue and it will be fixed.
 

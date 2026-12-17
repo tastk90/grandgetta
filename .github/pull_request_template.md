@@ -55,8 +55,11 @@ and whether an older binary can still read it. -->
 - [ ] Zero-dependency rule kept: no new crates/modules in `rust/` or
       `go/` (or a linked issue with measured justification and maintainer
       approval)
-- [ ] `docs/index.html` (exact DLN Liquid Circle UI) not redesigned, or
-      maintainer approval linked
+- [ ] Panel UI / `docs/index.html` not redesigned, or maintainer
+      approval linked (`docs/index.html` is the intro page, not the
+      panel UI; the shipped panel UI is currently the original Sanaei
+      3x-ui UI, and DLN Liquid Circle is the target design for the
+      final UI, kept verbatim once adopted — not today's UI)
 - [ ] No emoji added to UI/README/docs
 - [ ] No secrets, tokens, private keys, real IPs, subscription links, or
       personal data anywhere in the diff

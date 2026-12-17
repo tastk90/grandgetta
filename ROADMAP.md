@@ -135,7 +135,9 @@ claim more than the linked evidence shows.
 The structured data source for this synchronization is
 `site/website-data.json`. Every result recorded there carries its test
 time, commit hash, execution environment, status
-(PASS/FAIL/SKIP/BLOCKED), and a link or path to the raw evidence.
+(PASS/FAIL/SKIP/BLOCKED/INTERRUPTED/RUNNING/NOT VERIFIED — interrupted
+and still-running checks, such as soaks, keep those exact words and
+are never rendered as passes), and a link or path to the raw evidence.
 The site is to render from that file instead of hand-written claims,
 so a number without evidence cannot reach the page. Until that wiring
 exists — as of 2026-12-16 the public site is hand-written HTML and does
@@ -165,7 +167,8 @@ the normal reviewed merge of the data file.
   they are drafts and this file will not pretend otherwise.
 - Answer issues and Discussions as capacity allows — this is a
   single-maintainer project, so honest slowness beats silent neglect.
-- Recognize every contributor in the README and release notes; testing,
+- Recognize every contributor in the release notes (there is
+  currently no contributors section in the English README); testing,
   documentation, translation, and review count the same as code.
 - Recruit a second reviewer for the sensitive paths before growing
   feature surface. Review capacity first, features second.

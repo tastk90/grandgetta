@@ -1,3 +1,10 @@
+# Maintainer note: the Discussions and private-vulnerability-reporting
+# (security/advisories/new) links below only resolve once Discussions
+# and Security Advisories / private vulnerability reporting are
+# activated in the repository settings; until then they may 404.
+# Likewise the community-issues link points at main and resolves once
+# the docs are merged there. Verify activation before announcing
+# these routes; SECURITY.md documents the fallback contact route.
 blank_issues_enabled: false
 contact_links:
   - name: Security vulnerability (private)

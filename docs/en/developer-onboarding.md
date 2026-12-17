@@ -60,7 +60,13 @@ the pieces fit before changing behaviour.
   `openssl`/`tar` (backup and TLS probe paths use the system
   tools when present).
 
-There is no Python in this repository; do not add any.
+There are no `.py` files in this repository and the shipped product
+contains no Python — but `python3` **is** executed as embedded
+heredoc code inside some test scripts (`tests/acceptance.sh`,
+`tests/benchmark.sh`, `tests/engine-traffic.sh`, the browser-auth
+CDP driver) and release workflows, so "there is no Python in this
+repository" would be inaccurate. Do not add Python to the product;
+test/workflow heredocs are the existing, bounded exception.
 
 ## Build and run locally (one command)
 
@@ -118,9 +124,13 @@ Notes that matter:
   coverage ends DEGRADED, never "ALL TESTS PASSED". A SKIP is never
   a PASS — report it as not run.
 - `tests/acceptance.sh` binds 127.0.0.1 on an ephemeral port and
-  kills its children on exit. `GG_OFFLINE=1` skips its one network
-  check; `GG_SOAK_SECS` changes the soak length. A short acceptance
-  soak is not a 24-hour soak and must not be quoted as one.
+  kills its children on exit. `GG_OFFLINE=1` skips the network-using
+  legs it controls (the GitHub release-asset checksum check, and the
+  mandatory sing-box tunnel-traffic leg, which then reports degraded
+  locally / FAIL under `GG_STRICT=1`); `GG_SOAK_SECS` changes the
+  short acceptance health-loop length. That loop is not a 24-hour
+  soak — the real soak is `tests/soak.sh` — and must not be quoted
+  as one.
 - Performance claims need `tests/benchmark.sh` output from the
   machine you measured on, with the machine described. Numbers that
   were not measured are reported as not measured. See
@@ -171,9 +181,12 @@ tried; that is useful information, not failure.
   files you can write correctly, and note in the PR which
   languages still need the same update. English, Persian, and
   Russian docs live in separate files and are never mixed.
-- Do not redesign `docs/index.html` (the maintainer's DLN Liquid
-  Circle UI, kept verbatim) or replace the panel UI wholesale
+- Do not redesign `docs/index.html` or replace the panel UI wholesale
   without explicit maintainer approval in an issue first.
+  `docs/index.html` is the intro / project page, not the panel UI;
+  the shipped panel UI is currently the original Sanaei 3x-ui UI,
+  and DLN Liquid Circle is the target design for the final UI (kept
+  verbatim once adopted), not today's UI.
 - No emoji in the UI or README; avoid emoji in docs and commit
   messages too.
 - Never commit secrets, tokens, private keys, real server IPs, or
@@ -207,7 +220,7 @@ tried; that is useful information, not failure.
 - [ ] What changed, why, and how you tested it — paste the test
       commands and their result lines, not whole logs.
 - [ ] Regression test added/updated; it fails without the change.
-- [ ] `cargo test` and `bash tests/run-tests.sh` pass (or the
+- [ ] `cd rust && cargo test` and `bash tests/run-tests.sh` pass (or the
       relevant subset, with skips reported as skips).
 - [ ] Docs updated, or the PR notes which languages still need it.
 - [ ] No secrets, real IPs, or live links anywhere in the diff.

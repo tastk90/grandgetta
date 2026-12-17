@@ -20,17 +20,155 @@ Labels used: `good first issue`, `help wanted`, `documentation`,
 `testing`, `security`, `performance`, `architecture`. Difficulty is a
 rough guide for a first-time contributor to this codebase, not a promise
 about total effort. There is no bounty or payment promise attached to
-any item; contributors are credited in the README and release notes
-(see [CONTRIBUTING.md](../../CONTRIBUTING.md)).
+any item; contributors are credited in release notes (there is no
+contributors section in the README yet — do not promise one; see
+[CONTRIBUTING.md](../../CONTRIBUTING.md)).
 
 General rules for every item: no secrets, real server IPs, or live
 subscription links in reports; measured numbers only, with the machine
 described — an unrun test is reported as not run, never as passed;
-fa/en/ru documentation stays in separate files, never mixed; the exact
-DLN Liquid Circle UI is not redesigned; the Rust and Go cores stay
+fa/en/ru documentation stays in separate files, never mixed; the panel
+UI currently shipped is the original Sanaei 3x-ui UI (see
+`docs/index.html`, an intro page — not the panel UI), and the DLN
+Liquid Circle UI is the maintainer's target design, to be applied
+verbatim when adopted, not redesigned by contributors; the Rust and Go cores stay
 zero-dependency unless an issue with measured justification is approved
 first. Security vulnerabilities found along the way go through
 [SECURITY.md](../../SECURITY.md), never a public issue.
+
+---
+
+## First contribution batch (prioritized, 2026-12-17)
+
+Start here. These seven are the maintainer's prioritized first batch.
+Each maps to a numbered draft below where one exists; items marked
+**NEW** have no numbered draft of their own beyond the mapping shown,
+and items marked **already on GitHub** must be worked in the existing
+issue — do not open a duplicate.
+
+**Duplication check (verified 2026-12-17, read-only):** the repository
+had 14 open GitHub issues (#6–#19). Overlaps found: clean-VM install
+= #6, ARM64 = #7, signed releases = #13, fa/ru documentation parity
+audit = #19. No open issue was found for the SQLite
+benchmark/architecture discussion or for GG-59. Re-check before
+opening anything; this list goes stale.
+
+### B1. FA/EN documentation parity — maps to draft 13; overlaps GitHub #19
+
+- **Labels:** `documentation`, `good first issue` · **Difficulty:** easy
+- **Context:** fa/en pages drift: e.g. `README.fa_IR.md` still states
+  38 toggles (actual: 41), carries a star request, and describes the
+  UI inaccurately; the panel UI currently shipped is the original
+  Sanaei 3x-ui UI, with DLN Liquid Circle as the target design.
+  GitHub #19 covers a fa/ru parity audit — coordinate there instead of
+  duplicating it; this item is the fa/en slice.
+- **Scope:** Page-by-page fa↔en comparison of version facts
+  (1.0.7 stable / 1.0.8 experimental NO-GO), toggle counts, UI
+  identity, and commands; fix the language you write well, list the
+  other language's follow-ups explicitly.
+- **Acceptance:** Parity checklist (page × status) in the PR; no page
+  presents 1.0.8 as released or an old version as current; remaining
+  gaps listed, not silently left.
+
+### B2. Russian translation refresh — maps to draft 12; overlaps GitHub #19
+
+- **Labels:** `documentation`, `good first issue`, `help wanted` ·
+  **Difficulty:** easy–medium (needs Russian)
+- **Context:** `README.ru_RU.md` still presents v1.0.6 as current
+  under its staleness banner, with a star request and unpinned-stable
+  install text. GitHub #19 (fa/ru parity audit) is the coordination
+  point; this item is the Russian refresh itself.
+- **Scope:** Bring the Russian README and any Russian pages to
+  1.0.7-stable / 1.0.8-experimental-NO-GO facts, current install
+  modes, and correct UI identity; translate what you can write
+  correctly, list the rest. Languages stay in separate files.
+- **Acceptance:** Parity checklist (page × status); every "done" cell
+  verified against current behavior; gaps listed as follow-ups.
+
+### B3. ARM64 verification on real hardware — draft 3; already GitHub #7
+
+- **Labels:** `testing`, `help wanted` · **Difficulty:** easy–medium
+  (needs hardware access)
+- **Context:** ARM64 assets are built and selected by the installer,
+  but no run on real ARM64 hardware is recorded; emulation does not
+  count. Work in existing issue #7 — do not open a duplicate.
+- **Scope:** As draft 3 below, including `tests/benchmark.sh` output.
+  Note: that script measures **idle** RSS only; peak RSS requires
+  extending the script first (see draft 3).
+- **Acceptance:** As draft 3: dated report with machine details, or
+  bugs for whatever fails; benchmark row from measured output only.
+
+### B4. Clean-VM installation testing — draft 1; already GitHub #6
+
+- **Labels:** `testing`, `help wanted` · **Difficulty:** medium
+- **Context:** From-scratch install on a clean VM is unverified as a
+  recorded matrix. Work in existing issue #6 — do not open a
+  duplicate.
+- **Scope:** As draft 1 below (Ubuntu/Debian, root and no-root,
+  weakest size available, panel login/user/checker/reboot survival).
+- **Acceptance:** As draft 1: results table with exact commands and
+  health output per cell; failures fixed or filed as linked bugs; no
+  cell claimed passing without a run.
+
+### B5. SQLite benchmark / architecture discussion — draft 15, updated; NEW (no open GitHub issue found)
+
+- **Labels:** `performance`, `architecture`, `help wanted` ·
+  **Difficulty:** medium–hard
+- **Context:** An isolated research experiment (not integrated; JSON
+  remains the production default) now exists. Its recommendation is
+  **A: keep JSON as the main backend**, keep a storage abstraction
+  ready, and revisit SQLite only as opt-in if real deployments pass
+  roughly 1,000 users or accounting write rates make the O(N) rewrite
+  cost real. Measured on a shared x86_64 VM (synthetic data): at
+  10,000 users SQLite-WAL updates were ~187× faster and concurrent
+  throughput ~144× JSON, but below ~100 users the update difference
+  was negligible and in-memory JSON lookup was faster up to ~5,000
+  users; bundled SQLite grew the experimental binary by ~1.09 MB
+  (+247%), roughly doubling a ~1.21 MB panel binary. ARM64/musl/
+  Windows were NOT VERIFIED, and the numbers are from a shared VM,
+  not weak hardware. Full detail: draft 15 below and
+  [sqlite-adr.md](sqlite-adr.md).
+- **Scope:** Critique the trade-off and/or reproduce/extend the
+  benchmark on genuinely weak hardware (512 MB / 1 core, shared
+  hosting) and other architectures; state what user counts and
+  accounting intervals real installs run. No integration into the
+  shipped core without explicit architecture approval.
+- **Acceptance:** Discussion and/or raw benchmark results with
+  machine, versions, and commit named; unmeasured items reported as
+  not measured; a recommendation that follows from the data,
+  including "keep JSON".
+
+### B6. Signed release design — draft 14; already GitHub #13
+
+- **Labels:** `security`, `architecture`, `help wanted` ·
+  **Difficulty:** medium–hard
+- **Context:** Releases carry `SHA256SUMS.txt` and GitHub provenance
+  attestations, but verification is not absolute: an explicit
+  `GAK_ALLOW_UNVERIFIED=1` escape exists, and attestation checking
+  only warns when `gh` is absent or unauthenticated. Work in existing
+  issue #13 — do not open a duplicate.
+- **Scope:** As draft 14 below (minisign vs cosign, key custody,
+  fail-closed installer/updater behavior, composition with existing
+  checksums/attestations and the unverified escape).
+- **Acceptance:** As draft 14: design recorded with maintainer
+  decision before code; if adopted, signed assets plus a test proving
+  a bad signature is refused.
+
+### B7. GG-59 architecture proposal — draft 7; NEW (no open GitHub issue found)
+
+- **Labels:** `architecture`, `help wanted` · **Difficulty:** hard
+- **Context:** GG-59 is open: process environment is still used as a
+  state channel in parts of the Rust core; mitigations reduce risk
+  but do not remove the root cause.
+- **Scope:** Design proposal first (inventory of env-as-state reads
+  vs legitimate startup configuration, typed replacement, staged
+  migration), reviewed before any code; then one small
+  behavior-preserving step behind tests. No big-bang rewrite.
+- **Acceptance:** As draft 7: design reviewed by the maintainer;
+  each step keeps tests green, adds regression tests, and measurably
+  shrinks the inventory; GG-59 stays open until the inventory is
+  empty.
+
 
 ---
 
@@ -88,7 +226,10 @@ first. Security vulnerabilities found along the way go through
 - **Scope:** On a real ARM64 VPS or board: install stable, panel login,
   user creation, checker run, backup create/restore, update check.
   Record CPU model, RAM, OS, and `tests/benchmark.sh` output (binary
-  size, idle/peak RSS).
+  size, **idle** RSS — that is all the script measures today; it does
+  not measure peak RSS). Reporting peak RSS is in scope only if you
+  first extend the script to sample RSS under a defined load and
+  document the method; otherwise report peak as not measured.
 - **Acceptance:** Report with machine details and each step passing, or
   bug reports for whatever fails; ARM64 benchmark row added from
   measured output only.
@@ -117,8 +258,14 @@ first. Security vulnerabilities found along the way go through
 - **Context:** Grandgetta targets weak servers, and the release policy
   states a 128 MB compatibility claim requires full-stack testing under
   an enforced memory limit. Panel-only RSS numbers do not prove the
-  panel plus engine plus checker survive 128 MB together.
-- **Scope:** Run panel + engine (Xray or sing-box) + periodic checker
+  full stack survives 128 MB together. Note the existing CI
+  memory-cap checks are **CLI-only**: `tests/acceptance.sh` runs
+  `version` and `toggles --json` under 128/256/512 MB caps, not
+  `serve` — they say nothing about a serving panel.
+- **Scope:** "Full stack" here means panel + engine (Xray or
+  sing-box) + **Tor** (where the tested profile uses it; if Tor is
+  not part of the profile, say so explicitly and do not call the run
+  full-stack) + periodic checker
   under `MemoryMax=128M` (systemd) or an equivalent cgroup limit, with
   synthetic user traffic, for at least a few hours. Track peak memory,
   OOM kills, restarts, and whether accounting/enforcement still work.
@@ -173,9 +320,14 @@ first. Security vulnerabilities found along the way go through
 
 - **Labels:** `architecture`, `help wanted` · **Difficulty:** hard
 - **Context:** Open audit item GG-71 (mitigated): the Go core is
-  experimental and panel-only — health, toggles, static UI — and returns
-  explicit 501 for user management, traffic accounting, configs, and
-  carrier. It is not a security or feature equivalent of the Rust core
+  experimental and panel-only — health, toggles, static UI — and
+  returns explicit 501 for user management (`/api/users`, `/api/me`),
+  per-user traffic accounting, `/api/configs15`, and `/api/carrier`
+  (verified in `go/main.go`). `/api/configs` is **not** a 501: it has
+  a stub handler returning a static "configs-unlimited" profile note
+  pointing at the CLI — it does not generate or manage configs, and
+  must not be mistaken for parity. It is not a security or feature
+  equivalent of the Rust core
   (see docs/en/rust-vs-go.md for measured size/RAM differences).
 - **Scope:** Either implement user management + accounting in Go with
   the same on-disk format and fail-closed semantics as Rust, or make
@@ -185,7 +337,8 @@ first. Security vulnerabilities found along the way go through
 - **Acceptance:** If implementing: parity tests running the same
   scenarios against both cores (create/edit/disable user, quota and
   expiry enforcement, counter folding, corrupt-state handling), docs
-  updated, 501s removed only where parity is proven. If narrowing:
+  updated, 501s removed — and the `/api/configs` stub replaced — only
+  where parity is proven. If narrowing:
   maintainer decision recorded, docs/installer wording made unambiguous.
 
 ## 9. GG-04: cross-core access-control parity tests and installer guard
@@ -251,8 +404,13 @@ first. Security vulnerabilities found along the way go through
   **Difficulty:** easy–medium (needs Russian)
 - **Context:** Russian documentation exists (README.ru_RU.md and
   equivalents where present) but has not kept pace with the fa/en docs:
-  version numbers, install modes, and the 1.0.7-stable /
-  1.0.8-experimental status need checking page by page.
+  `README.ru_RU.md` still presents v1.0.6 as the current version under
+  its staleness banner, with a star request and install text that does
+  not pin stable. Version numbers, install modes, UI identity
+  (currently the original Sanaei 3x-ui UI; DLN Liquid Circle is the
+  target), and the 1.0.7-stable / 1.0.8-experimental-NO-GO status need
+  checking page by page. Overlaps GitHub #19 (fa/ru parity audit) —
+  coordinate there.
 - **Scope:** Compare the Russian files against current en/fa behavior:
   fix stale versions and commands, translate missing sections you can
   write correctly, and list what remains. Languages stay in separate
@@ -266,9 +424,13 @@ first. Security vulnerabilities found along the way go through
 - **Labels:** `documentation`, `good first issue` ·
   **Difficulty:** easy
 - **Context:** Docs written around earlier releases still mention old
-  version numbers and plans in places. A reader who lands on a stale
-  page gets a wrong picture of what is stable (1.0.7) versus
-  experimental (1.0.8, unreleased, NO-GO).
+  version numbers and plans in places — e.g. `README.fa_IR.md` states
+  38 toggles (actual: 41), carries a star request, and describes the
+  UI inaccurately (shipped panel UI is currently the original Sanaei
+  3x-ui UI; DLN Liquid Circle is the target design). A reader who
+  lands on a stale page gets a wrong picture of what is stable
+  (1.0.7) versus experimental (1.0.8, unreleased, NO-GO). Overlaps
+  GitHub #19 (fa/ru parity audit) — coordinate there.
 - **Scope:** Grep `docs/en/`, `docs/fa/`, and the READMEs for version
   mentions and roadmap claims; fix what is stale, in the language you
   write well, and list the other language's follow-ups in your PR. Do
@@ -281,9 +443,13 @@ first. Security vulnerabilities found along the way go through
 
 - **Labels:** `security`, `architecture`, `help wanted` ·
   **Difficulty:** medium–hard
-- **Context:** Releases already carry `SHA256SUMS.txt` (mandatory
-  verification in installer/updater) and GitHub build-provenance
-  attestations. Independent signing would let users verify a release
+- **Context:** Releases already carry `SHA256SUMS.txt` and GitHub
+  build-provenance attestations, and installer/updater verify
+  checksums by default — but not absolutely: an explicit
+  `GAK_ALLOW_UNVERIFIED=1` escape exists, and attestation checking
+  only warns when `gh` is absent or unauthenticated (unless
+  `GAK_REQUIRE_ATTESTATION=1`). Any signing design must state how it
+  treats those escapes. Independent signing would let users verify a release
   without trusting the download channel alone. Key custody is the hard
   part for a single-maintainer project, not the cryptography.
 - **Scope:** Propose minisign or cosign with reasoning: key generation
@@ -296,23 +462,48 @@ first. Security vulnerabilities found along the way go through
   bad signature; user verification docs in en, fa/ru follow-ups listed.
   Sensitive area: extra review applies.
 
-## 15. SQLite storage: run the ADR benchmark before deciding
+## 15. SQLite storage: architecture discussion and weak-hardware benchmark
 
 - **Labels:** `performance`, `architecture`, `help wanted` ·
   **Difficulty:** medium–hard
 - **Context:** User/settings state is JSON files today (atomic rename,
-  file locking, hashed tokens). Whether SQLite would be better is an
-  open question, written up as a proposal in
-  [docs/en/sqlite-adr.md](sqlite-adr.md) — explicitly not a decision,
-  and not assumed superior. The zero-dependency rule means adopting it
-  needs measured justification.
-- **Scope:** Build the reproducible benchmark the ADR describes:
-  status-quo JSON vs. a rusqlite-bundled prototype vs. system SQLite,
-  on weak hardware profiles, measuring binary size, idle/peak RSS,
-  user-list and accounting-fold latency at 1/10/50/500 users, crash
-  consistency, and backup/restore behavior. Prototype code stays out
-  of the shipped core until a decision is recorded.
-- **Acceptance:** Benchmark script + raw results with machine, versions,
-  and commit named; numbers that were not measured reported as not
-  measured; a recommendation that follows from the data, including
-  "keep JSON" if that is what the data says.
+  file locking, hashed tokens), and **JSON remains the production
+  default**. The question is written up in
+  [docs/en/sqlite-adr.md](sqlite-adr.md) as a proposal — not a
+  decision, and SQLite is not assumed superior. An isolated research
+  experiment (separate crate, synthetic data, not integrated into the
+  shipped core) has since been run; its recommendation is **A: keep
+  JSON as the main backend**, keep a storage abstraction ready, and
+  revisit SQLite only as an opt-in if real deployments pass roughly
+  1,000 users or accounting write rates make the O(N) full-file
+  rewrite cost real in practice. System-library SQLite was not
+  recommended (rootless/shared-hosting installs cannot assume
+  `libsqlite3` exists). Measured on a shared x86_64 VM, medians of 3:
+  at 10,000 users SQLite-WAL counter updates were ~187× faster than
+  JSON (29 µs vs 5,411 µs p50) and 10-client concurrent throughput
+  ~144× (20,363 vs 141 updates/s); below ~100 users the update
+  difference was negligible, and in-memory JSON lookup stayed faster
+  up to ~5,000 users. Bundled SQLite grew the experimental binary by
+  ~1.09 MB (+247%, 441,704 → 1,532,952 bytes), roughly doubling a
+  ~1.21 MB panel binary; peak-RSS overhead in the self-test was
+  ~188 KB. Both backends passed kill -9, corruption-detection, and
+  concurrent-counter fault injection, and storage-layer-only
+  128/256/512 MB `MemoryMax` caps (not full-stack). Limits: Linux
+  amd64 only — ARM64/musl/Windows NOT VERIFIED; shared VM, not weak
+  hardware; the abstraction lives in the experiment, not the panel.
+- **Scope:** (a) Architecture discussion: critique recommendation A,
+  state real user counts / accounting intervals, and whether
+  hand-repairable JSON state matters operationally. (b) Reproduce or
+  extend the benchmark on genuinely weak hardware (512 MB / 1 core,
+  shared hosting) and on ARM64/musl, measuring binary size, idle RSS
+  (peak only with a documented sampling method — the current
+  benchmark script measures idle only), user-list and accounting-fold
+  latency, crash consistency, and backup/restore. Prototype code
+  stays out of the shipped core; any integration needs explicit
+  architecture approval first (see
+  [alpha-integration-plan.md](alpha-integration-plan.md), a draft
+  plan, not a release).
+- **Acceptance:** Discussion recorded and/or benchmark script + raw
+  results with machine, versions, and commit named; numbers not
+  measured reported as not measured; a recommendation that follows
+  from the data, including "keep JSON" if that is what the data says.

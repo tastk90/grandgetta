@@ -36,7 +36,7 @@ in that area and agreeing it with the maintainer:
 - **Go core parity** — user management and traffic accounting, or an
   honest decision to narrow the Go core's scope (open items GG-04/GG-71).
 
-Contributors who are not maintainers are credited in the README
-contributors section and in the release notes of the version their work
-lands in; testing, documentation, translation, and review count the same
+Contributors who are not maintainers are credited in the release
+notes of the version their work lands in (there is currently no
+contributors section in the English README); testing, documentation, translation, and review count the same
 as code for that. If your name is missing or wrong, open an issue.

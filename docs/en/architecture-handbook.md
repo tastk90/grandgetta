@@ -112,8 +112,11 @@ grandgetta/
     src/service.rs Windows Service host for the panel
   go/              Go fallback core (experimental, panel-only)
   ui/              static files served by the standalone panel
-  docs/index.html  the maintainer's DLN Liquid Circle UI, verbatim;
-                   do not redesign
+  docs/index.html  intro / project page only — NOT the panel UI.
+                   The shipped panel UI is currently the original
+                   Sanaei 3x-ui UI; DLN Liquid Circle is the target
+                   design for the final UI (kept verbatim once
+                   adopted). Do not redesign either without approval
   install.sh       installer: root mode and no-root user mode
   scripts/         gakctl, user-mode supervisor, healthcheck,
                    autoheal, dev.sh
@@ -207,7 +210,13 @@ strictly validated repo/ref, SemVer ordering including prereleases
 change, restore on failed rebuild, settings/user data never
 touched, a git checkout never overwritten, and no restart unless
 `--restart` is explicitly given — an update must not disconnect
-users.
+users. Verification is not absolute, and the exceptions are explicit:
+checksum verification is mandatory by default, but an operator who
+sets `GAK_ALLOW_UNVERIFIED=1` accepts an unverified download at their
+own risk (loud warning); build-provenance attestation checking is
+warning-only when the `gh` CLI is missing or unauthenticated (SHA256
+still verified), a failed attestation refuses the update, and
+`GAK_REQUIRE_ATTESTATION=1` makes a checked attestation mandatory.
 
 ### `carrier.rs`
 
@@ -438,11 +447,20 @@ Read the `--dry-run` plan before applying.
 `/var/log/gak-panel/`, credentials summary at
 `/root/gak-panel-summary.txt` (0600), systemd units, and cron
 entries (checker, autoheal, weekly encrypted backup, update
-check). Release binaries are verified against `SHA256SUMS.txt`;
-the installer refuses downloads it cannot verify. ARM64 and
+check). Release binaries are verified against `SHA256SUMS.txt`; by
+default the installer refuses downloads it cannot verify, with the
+one explicit operator escape hatch `GAK_ALLOW_UNVERIFIED=1`
+(unverified download accepted at the operator's own risk, with a
+warning), and attestation checking is warning-only without an
+authenticated `gh` CLI (see `update.rs` above;
+`GAK_REQUIRE_ATTESTATION=1` enforces it). ARM64 and
 musl-static assets are selected automatically. Root installs can
-set up the GPL-3.0 3x-ui core underneath, with its own UI; the
-standalone Rust panel is the no-root/shared-hosting surface.
+set up the GPL-3.0 3x-ui core underneath, with its own UI — that
+original Sanaei 3x-ui UI is the panel UI currently shipped, until
+the final Grandgetta UI (target design: DLN Liquid Circle, kept
+verbatim once adopted) is designed; `docs/index.html` is only the
+intro page. The standalone Rust panel is the
+no-root/shared-hosting surface.
 
 **No-root user mode** (shared hosting, free shells, no systemd):
 detected automatically when root is unavailable, or run via
@@ -556,8 +574,13 @@ on real hardware, and no full-stack 128 MB memory claim (see
 ## Where this is going
 
 Planned, not implemented — see [ROADMAP.md](../../ROADMAP.md) for
-the version plan (1.1 stable daily use, 1.2 modular architecture
-and standard API, 1.5 managing other panels, 2.0 smart agent with
-approval + rollback guardrails, and beyond) and
-[community-issues.md](community-issues.md) for concrete open work.
-Nothing in that list should be quoted as a current feature.
+the version plan, aligned with that file: 1.0.8 stabilization and
+security (experimental, unreleased, NO-GO; GG-04/GG-59/GG-71 open,
+24-hour soak unfinished), 1.0.9 install and recovery, 1.1.0 storage
+and accounting proposals (including the SQLite ADR), 1.2.0
+architecture (modularization, standard documented API), and future
+community-driven, unscheduled directions (managing other panels,
+smart infrastructure assistance with approval + rollback guardrails,
+plugins, multi-server) with no version number promised. Concrete
+open work: [community-issues.md](community-issues.md). Nothing in
+that list should be quoted as a current feature.

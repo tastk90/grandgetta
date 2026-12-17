@@ -42,7 +42,10 @@ scopes. Every measurement here states its scope.
 
 - **Panel only** — the Grandgetta binary (`grandgetta serve`) alone:
   its RSS, CPU, startup, health endpoint. This says nothing about
-  proxy throughput or total deployment memory.
+  proxy throughput or total deployment memory. Narrower still is
+  **CLI only** (e.g. `version` / `toggles --json` under a memory
+  cap): that does not even start the serving panel and must never
+  be reported as a panel result.
 - **Engine** — a proxy core (sing-box or Xray) running a
   Grandgetta-generated config, measured on its own: connection
   success, counters, engine RSS.
@@ -55,52 +58,61 @@ scopes. Every measurement here states its scope.
 
 ## Current evidence snapshot (v1.0.8 experimental candidate)
 
-Frozen candidate commit: `a934f6c`. Final-binary soak binary:
-1,213,944 bytes, sha256
-`a2de19538810b85feecdcbea706ec0601e2ef57abadb1886fe1c0d2434482f74`.
+Frozen candidate commit: `a934f6c`. The experimental candidate
+binary is roughly ~1.2 MB. Exact final-candidate binary size/hash
+and RSS figures previously recorded here have been **removed as
+unverified-in-repo**: no raw evidence for them (hardware, kernel,
+date, raw output) is committed in this repository, so under the
+rules at the end of this handbook they must not be quoted until
+that evidence is committed. The soak runs below therefore identify
+their binaries by run and start time, not by an unverified hash.
 
 ### Automated tests and CI
 
 | Check | Scope | Result | Evidence / notes |
 |---|---|---|---|
 | `cargo test` (Rust unit/regression) | Panel code | PASS — 115/115 | Final-audit recovery round; earlier rounds were 90/90, then 92/92, growing as regression tests were added. |
-| CI on `a934f6c` | Whole repo | PASS — 10 checks success, plus CodeQL scanning | `attest-rc` skipped **by design** on pull requests; attestation on `workflow_dispatch` remains unproven and must not be claimed. One earlier acceptance run flaked red on identical code before the final green run; that flake is part of the record. |
-| Memory-cap panel tests 128/256/512 MB | Panel only | PASS in CI under `systemd-run` | Panel only. This does **not** prove panel + engine + Tor fits in 128 MB; no full-stack 128 MB claim is made. An earlier local attempt could only apply labelled `ulimit -v` virtual-memory caps (real cgroup cap BLOCKED locally); the CI `systemd-run` result supersedes it for the panel scope only. |
+| CI on `a934f6c` | Whole repo | PASS — 11 checks success (including CodeQL scanning), 1 skipped | The skipped check is `attest-rc`, skipped **by design** on pull requests; attestation on `workflow_dispatch` remains unproven and must not be claimed. One earlier acceptance run flaked red on identical code before the final green run; that flake is part of the record. |
+| Memory-cap tests 128/256/512 MB | CLI only | PASS in CI under `systemd-run` | **CLI-only scope:** under each cap only `grandgetta version` and `grandgetta toggles --json` ran — not `serve`, not the serving panel, no engine, no Tor. This does **not** prove the panel, let alone panel + engine + Tor, fits or performs in 128 MB; no full-stack 128 MB claim is made. An earlier local attempt could only apply labelled `ulimit -v` virtual-memory caps (real cgroup cap BLOCKED locally); the CI `systemd-run` result supersedes it for the CLI scope only. |
 | sing-box 1.14.9 official-build compatibility | Engine | PASS (after fix) | See failure history below. Per-user sing-box counters on the official build: NOT RUN — the capability (`with_v2ray_api`) is absent from that build; reported explicitly, never faked. |
 | Xray real traffic, counters, cap revocation, expiry | Engine | PASS | Official Xray 26.11.9, local loopback: real VLESS traffic, counter advanced, expired user excluded, traffic cut after cap even after engine restart. Loopback only; says nothing about carrier networks. |
 
-### Panel measurements (final candidate binary)
+### Panel measurements — historical, patched-engine, and final candidate kept separate
 
-Method: panel started on loopback with 1 / 10 / 50 user records;
-idle RSS is the median of the idle window, peak RSS is the maximum
-sampled under the health/API workload; CPU is total panel CPU time
-for the run. Scope: **panel only** — no engine, no Tor, no proxy
-traffic.
+Three different things are recorded here and must not be conflated:
 
-| User records | Idle RSS median | Peak RSS | Panel CPU |
-|---|---|---|---|
-| 1 | 2,996 KB | 3,708 KB | 0.03 s |
-| 10 | 3,212 KB | 4,016 KB | 0.05 s |
-| 50 | 3,132 KB | 4,712 KB | 0.08 s |
+1. **Historical measurements** (earlier builds, with the comparison
+   below). These are the only panel/engine RSS figures quoted.
+2. **Patched-engine measurements**: the sing-box figure below was
+   measured on a labelled test copy with `v2ray_api` removed. It is
+   not a measurement of an official sing-box build.
+3. **Final v1.0.8 candidate**: exact idle/peak RSS and exact binary
+   size/hash figures for the final candidate are **unverified-in-repo
+   and removed** — their raw evidence (hardware, kernel, date, raw
+   output) is not committed here, so they must not be quoted until
+   it is. Only the approximate experimental binary size (~1.2 MB,
+   experimental/unreleased) is stated.
 
-Binary size: 1,213,944 bytes (sha256 above). For context, earlier
-builds measured 1,134,728 B (base `3671a12`) and 1,165,672 B (earlier
-stabilization branch); growth came from streaming SHA-256/HMAC,
-attestation/manifest checks, and audit fixes — not new dependencies
-(the Rust core remains zero-dependency).
-
-An earlier same-conditions comparison (240 requests / 24 threads,
-RSS sampled every 10 ms) measured the then-current 1.0.8 panel peak
-RSS at 3,840 / 3,916 / 4,728 KB for 1/10/50 users (idle
+Historical same-conditions comparison (240 requests / 24 threads,
+RSS sampled every 10 ms, loopback, panel process only) measured the
+then-current 1.0.8 development panel peak RSS at
+3,840 / 3,916 / 4,728 KB for 1/10/50 users (idle
 3,076 / 3,116 / 3,188 KB) against public v1.0.7 at
 3,652 / 3,792 / 4,376 KB peak (idle 2,972 / 3,036 / 3,024 KB) — i.e.
-roughly 100–350 KB more RSS for 1.0.8, CPU roughly equal. Engine
-peak RSS in that run: Xray 31,764 / 33,384 / 38,572 KB and sing-box
-(with `v2ray_api` removed from a labelled test copy — see failure
-history) 55,816 / 56,624 / 58,944 KB, connection success
+roughly 100–350 KB more RSS for that 1.0.8 development build, CPU
+roughly equal. Engine peak RSS in that historical run: Xray
+31,764 / 33,384 / 38,572 KB and sing-box (**patched test copy
+without `v2ray_api` — see failure history; not an official build**)
+55,816 / 56,624 / 58,944 KB, connection success
 4/4, 40/40, 200/200 on loopback. These are loopback figures on one
 local Linux machine; they do not transfer to ARM64, to weak VPS
 hardware, or to any carrier network.
+
+For binary-size context, earlier builds measured 1,134,728 B (base
+`3671a12`) and 1,165,672 B (earlier stabilization branch); growth
+came from streaming SHA-256/HMAC, attestation/manifest checks, and
+audit fixes — not new dependencies (the Rust core remains
+zero-dependency).
 
 ### Soak history (preserved in full, including failures)
 
@@ -114,7 +126,7 @@ listed, never merged, and never rounded up to a pass.
 | Local run 2 | older build | 2026-12-16T12:53:15Z | +24 h | **INTERRUPTED** — environment reboot. |
 | Local run 3 | older build | 2026-12-16T15:05:32Z | +24 h | **INTERRUPTED** — environment reboot; last log 2026-12-16T17:00:37Z, ok=116 / fail=0. |
 | Stable-infra run | candidate `f739d2c`, binary sha256 `e714fb71…d2a` | 2026-12-16T20:42:20Z | 2026-12-17T20:42:20Z | **RUNNING** at time of writing — isolated, loopback, memory/CPU capped, production services untouched. No result until it finishes. |
-| Final-binary run | frozen candidate, binary 1,213,944 B, sha256 `a2de1953…f74` | 2026-12-16T21:24:54Z | 2026-12-17T21:24:54Z | **RUNNING** at time of writing — isolated, loopback only. No result until it finishes. |
+| Final-binary run | frozen candidate binary (exact size/hash unverified-in-repo, see above) | 2026-12-16T21:24:54Z | 2026-12-17T21:24:54Z | **RUNNING** at time of writing — isolated, loopback only. No result until it finishes. |
 
 Until a run finishes and its log tail is verified, the correct
 statement is: "the 24-hour soak has not yet completed; earlier
@@ -158,16 +170,16 @@ Any shorter version that sounds like success is a misquote.
 | Windows | NOT VERIFIED | Windows CSPRNG/installer code exists; it has not been tested on Windows. Windows support is experimental. |
 | Iran carrier behaviour | NOT VERIFIED | No ping, throughput, or config-survival figure for Iranian carriers is claimed from outside those networks. |
 | Real protocol handshakes (Hysteria2, WireGuard, Reality, WS+TLS) | NOT VERIFIED by benchmark | Config generation, a TCP connect, a 101 upgrade, or a checker "unverified" is not a working protocol. Only a real client completing a real connection counts, per protocol, per network. |
-| Full-stack 128 MB endurance | NOT VERIFIED | Panel-only memory-cap tests pass in CI (above). Panel + engine + Tor together under a 128 MB cap, serving traffic, has not been measured. |
+| Full-stack 128 MB endurance | NOT VERIFIED | Only CLI-only memory-cap tests pass in CI (above: `version` + `toggles --json` under 128/256/512 MB caps). The serving panel, and panel + engine + Tor together under a 128 MB cap serving traffic, have not been measured. |
 | Independent security audit | NOT DONE | Internal audit rounds (GG-01…GG-71) exist and are recorded in `AUDIT-v1.0.8.md`; that is not an independent audit and must not be called one. |
 
 ## How to reproduce
 
 ```bash
 bash tests/benchmark.sh     # binary size / idle RSS / startup (panel scope)
-bash tests/acceptance.sh    # acceptance checks; soak defaults to 60 s
-GG_SOAK_SECS=86400 bash tests/acceptance.sh   # real 24 h soak
-cargo test --release        # Rust unit/regression tests (in rust/)
+bash tests/acceptance.sh    # acceptance checks; short health loop defaults to 60 s
+GG_BIN=/path/to/grandgetta GG_SOAK_HOURS=24 bash tests/soak.sh   # the real 24 h soak
+cd rust && cargo test --release   # Rust unit/regression tests (cargo needs the rust/ dir)
 ```
 
 Rules for anyone publishing a measurement (maintainers and

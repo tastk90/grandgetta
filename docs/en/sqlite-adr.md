@@ -1,12 +1,19 @@
 # ADR proposal: should Grandgetta move state storage to SQLite?
 
 - **Status:** Proposed — community discussion. **Not decided, not
-  implemented.** Nothing in this document is a commitment to adopt
-  SQLite, and SQLite is not assumed to be superior.
+  implemented in the shipped core.** Nothing in this document is a
+  commitment to adopt SQLite, and SQLite is not assumed to be
+  superior. An isolated storage experiment has now been run (results
+  below); its recommendation is **option A — keep JSON as the main
+  backend**, keep a storage abstraction ready, and revisit SQLite
+  only as an opt-in if a real deployment grows past roughly 1,000
+  users or accounting write rates make the O(N) rewrite hurt in
+  practice. System-linked SQLite is not recommended.
 - **Provisional target if adopted:** 1.1.0 (storage/accounting
   proposals). It will not be rushed into a stabilization release.
-- **Decision owner:** the owner-maintainer, after the benchmark in this
-  document has actually been run (see
+  Public stable is v1.0.7; v1.0.8 is experimental and NO-GO, and no
+  storage change belongs in it.
+- **Decision owner:** the owner-maintainer (see
   [community-issues.md](community-issues.md), draft 15).
 - Persian version: [docs/fa/sqlite-adr.md](../fa/sqlite-adr.md)
 
@@ -14,11 +21,14 @@
 
 Grandgetta's Rust core has **zero dependencies** (`rust/Cargo.toml`:
 std only, `opt-level = "z"`, LTO, strip, `panic = "abort"`). That is a
-deliberate product property, not an accident: small binary (about
-805 KB with helpers, measured 2026-12-14; see
-[rust-vs-go.md](rust-vs-go.md)), panel RSS around 2.4 MB, offline
-builds, and no dependency tree to audit. Any storage change that adds a
-dependency must justify itself against all four.
+deliberate product property, not an accident: small binary, tiny
+panel RSS, offline builds, and no dependency tree to audit. Version
+labels matter for every figure: about 805 KB with helpers and panel
+RSS around 2.4 MB were measured on **2026-12-14 on an older build**
+(see [rust-vs-go.md](rust-vs-go.md)) and are historical, not current;
+the experimental v1.0.8 candidate binary is roughly ~1.2 MB
+(experimental, unreleased). Any storage change that adds a
+dependency must justify itself against all four properties.
 
 State today is JSON files:
 
@@ -47,9 +57,9 @@ Known pressures on this design:
   transaction; a crash between files can half-apply an operation. A
   transaction journal is an open design item either way.
 - Rewriting the whole users file per accounting fold is O(users) write
-  amplification. At tens of users this is trivial; at hundreds with a
-  short fold interval it may not be — this is measurable, not yet
-  measured.
+  amplification. This has now been measured in the isolated
+  experiment below: negligible below roughly 100 users, material at
+  thousands.
 - Concurrent writers are serialized by locks, which is correct but
   coarse: panel edits and accounting folds block each other.
 - JSON gives operators something valuable in return: state they can
@@ -83,31 +93,37 @@ amalgamation into the binary.
   WAL-mode concurrency (readers do not block the writer), indexed
   queries if history/reporting grows, mature crash recovery, single-file
   database that still works rootless. No runtime dependency on the host.
-- Cons: **ends the zero-dependency property.** Binary grows by the
-  SQLite amalgamation (typically several hundred KB to ~1 MB depending
-  on compile options — to be measured, not quoted from memory); build
+- Cons: **ends the zero-dependency property.** Measured in the
+  experiment (experimental storage-crate binary, Linux x86_64):
+  bundled SQLite took the binary from 441,704 B (JSON-only) to
+  **1,532,952 B — +1.09 MB, +247%**; relative to the roughly ~1.2 MB
+  experimental panel binary that is approximately a doubling. Build
   now needs a C compiler and the `cc` build dependency, complicating
   offline builds and ARM64/musl cross-compilation, which are release
   assets today; audit surface grows by a large C codebase (well-tested,
   but ours to track for CVEs and updates); state is no longer
   hand-readable without tooling; `panic = "abort"` plus FFI needs care
-  at the boundary. Memory: SQLite page cache defaults must be tuned
-  down for 128–512 MB servers and proven under a cgroup limit.
+  at the boundary. Memory overhead in the experiment was small
+  (selftest peak RSS 11,416 KB JSON vs 11,604 KB bundled, ~188 KB),
+  but page-cache tuning for 128–512 MB servers still has to be proven
+  in the real panel, not only in the storage layer.
 
 ### C. SQLite via system library (`libsqlite3`)
 
 Link dynamically against the host's SQLite.
 
-- Pros: binary stays small; security updates come with the OS; same
-  transaction/WAL benefits as B.
-- Cons: availability and version vary by distro; **rootless and
-  shared-hosting installs cannot assume the library exists** — those
-  modes are core to Grandgetta, so this would mean two storage paths or
-  dropping modes; musl-static release assets conflict with dynamic
-  linking; behavior differences across SQLite versions become our
-  support burden. This option looks weak for this project, but it is
-  listed so the discussion can reject it with reasons rather than by
-  omission.
+- Pros: binary grows least (measured: 510,880 B, **+69 KB** over the
+  JSON-only experimental binary); security updates come with the OS;
+  same transaction/WAL benefits as B.
+- Cons: **it breaks the single-binary property** — the host must
+  provide `libsqlite3` at runtime (and the dev package at build time;
+  linking failed without it in the experiment VM). Availability and
+  version vary by distro; **rootless and shared-hosting installs
+  cannot assume the library exists** — those modes are core to
+  Grandgetta, so this would mean two storage paths or dropping modes;
+  musl-static release assets conflict with dynamic linking; behavior
+  differences across SQLite versions become our support burden.
+  **Not recommended.**
 
 A pure-Rust embedded database is not proposed here: none is evaluated,
 and adding one would still end the zero-dependency property while
@@ -118,13 +134,13 @@ to propose one, it needs its own ADR with the same benchmark.
 
 | Axis | A. JSON | B. rusqlite bundled | C. system SQLite |
 |---|---|---|---|
-| Binary size | Smallest (current ~805 KB) | + SQLite amalgamation; measure | Small binary, host library required |
-| Memory (weak server) | ~2.4 MB panel RSS today | Page cache + connection overhead; tune and measure under cgroup | Same as B |
+| Binary size | Smallest (historical ~805 KB on 2026-12-14 older build; experimental v1.0.8 candidate ~1.2 MB; JSON-only experiment binary 441,704 B) | 1,532,952 B in the experiment (**+1.09 MB, +247%** vs JSON-only experiment binary) | 510,880 B (**+69 KB**), but host `libsqlite3` required — breaks single-binary |
+| Memory (weak server) | Historical ~2.4 MB panel RSS (2026-12-14, older build); current panel RSS is a few MB, panel-only | ~188 KB selftest peak-RSS overhead in the experiment; page cache still to tune/prove in the real panel | Same as B |
 | Transactions | Per-file atomic rename; multi-file needs a journal | Real multi-table transactions | Same as B |
 | Concurrency | Coarse file/in-process locks | WAL: concurrent readers, one writer | Same as B |
 | Accounting folds | Whole-file rewrite per fold | Row updates, indexed | Same as B |
 | Backup consistency | Copy files; each untorn, set may span moments | `VACUUM INTO` / backup API gives one consistent snapshot; WAL files must be handled correctly | Same as B |
-| ARM64 / musl | Current release assets work | Cross-compile needs C toolchain per target; must be proven in CI | musl-static effectively excluded |
+| ARM64 / musl / Windows | Current release assets build; ARM64/Windows runtime NOT VERIFIED on real hardware | **NOT VERIFIED** — experiment was Linux x86_64 only; cross-compile needs C toolchain per target and must be proven in CI | **NOT VERIFIED**; musl-static effectively excluded |
 | Rootless / shared hosting | Works anywhere files work | Works (single file, no server) | Library may be absent |
 | Operator repair | Read/edit JSON by hand | Needs `sqlite3` CLI or panel tooling | Same as B |
 | Dependencies / audit | Zero | rusqlite + libsqlite3-sys + C amalgamation | rusqlite + host library variance |
@@ -149,39 +165,71 @@ Adoption would require, before any release containing it:
 5. File permissions at least as strict as today (0600 state), including
    `-wal`/`-shm` side files, in root, no-root, and shared-hosting modes.
 
-## Reproducible benchmark plan (run before deciding)
+## Experiment results (isolated prototype, not the shipped core)
 
-Prototype outside the shipped core; the zero-dependency rule is only
-broken by a recorded decision, not by a benchmark branch.
+The benchmark has been run as an isolated experiment: a separate
+storage crate with a `Store` abstraction and two backends — JSON
+(reproducing production semantics) and SQLite via rusqlite 0.32.1
+(bundled = SQLite 3.46.0; system-linked also built and tested). The
+production crate stayed zero-dependency, JSON stayed the production
+default, and the public API did not change. Machine: AMD EPYC,
+Linux x86_64, 3 repetitions, medians; data fully synthetic. Absolute
+numbers are from a shared VM, not a real weak server; the trends
+(linear vs constant) are the finding.
 
-- **Variants:** A (current JSON), B (rusqlite bundled, tuned page
-  cache), C (system SQLite) where available.
-- **Machines:** one weak profile (512 MB / 1 core or cgroup equivalent,
-  plus a 128 MB run) and one ordinary VPS; name CPU, RAM, OS, disk type.
-  ARM64 included if hardware is available, otherwise reported as not run.
-- **Workloads:** user counts 1 / 10 / 50 / 500; panel user-list latency;
-  accounting fold latency and write volume at a realistic fold interval;
-  concurrent panel edit during a fold; startup time; idle and peak RSS;
-  binary size per target (x86_64, ARM64, musl where applicable).
-- **Crash tests:** kill -9 during fold, during user edit, during
-  backup; verify state afterwards (no lost users, no double-counted
-  traffic, no torn files) for each variant.
-- **Backup tests:** backup during active folds; restore on a clean
-  machine; verify users, counters, and settings.
-- **Reporting:** script committed with the results, raw numbers with
-  machine/versions/commit named; anything not measured reported as not
-  measured. No number from this ADR's prose may be quoted as a result.
+| Users | Update p50 JSON | SQLite-WAL | Lookup p50 JSON/SQLite | Concurrent 10 clients JSON/WAL (update/s) |
+|---|---|---|---|---|
+| 1 | 41 µs | 29 µs | 0.2 / 13.3 µs | — |
+| 50 | 51 µs | 29 µs | 0.3 / 13.7 µs | 8,521 / 17,175 |
+| 500 | 343 µs | 29 µs | 2.3 / 13.9 µs | 2,050 / 10,581 |
+| 1,000 | 548 µs | 29 µs | 3.1 / 13.8 µs | 1,486 / 20,304 |
+| 5,000 | 2,738 µs | 30 µs | 19.4 / 14.3 µs | 271 / 9,662 |
+| 10,000 | 5,411 µs (~5.4 ms) | 29 µs | 58.0 / 15.0 µs | 141 / 20,363 |
 
-## Decision criteria (proposed, for discussion)
+- JSON update cost grows from 41 µs at 1 user to ~5.4 ms at 10,000
+  users (whole-file rewrite); SQLite-WAL stays at ~29 µs. At 10,000
+  users SQLite-WAL update is about **187× faster** and concurrent
+  throughput about **144×** JSON. Seeding 10,000 users took JSON
+  29.6 s (O(N²)) vs SQLite 0.39 s.
+- **Below roughly 100 users the difference is negligible**, and
+  in-memory JSON lookup is faster than SQLite up to ~5,000 users.
+  Disk: SQLite-WAL files are larger at small N (uncheckpointed WAL);
+  JSON backup (file copy) is faster than `VACUUM INTO`.
+- Binary size (experimental storage binary): JSON-only 441,704 B;
+  +system SQLite 510,880 B (+69 KB, runtime `libsqlite3` required);
+  +bundled SQLite 1,532,952 B (**+1.09 MB, +247%**).
+- Reliability, both backends: kill -9 mid-write ×5 (50 users intact,
+  counters monotonic, `integrity_check` ok), corruption detected
+  without silent emptying, exact concurrent counters
+  (10×100×20 = 20,000), valid/idempotent/dry-run migration rejecting
+  corrupt input without silent deletion, disk-full simulated with
+  `ulimit` (JSON: timeout with file intact; SQLite: explicit error).
+  Read-only checks were inconclusive under root and are reported as
+  such. Real systemd `MemoryMax` caps at 128/256/512 MB passed for
+  both backends — **storage layer only, not full-stack**.
+- Migration in the experiment leaves the source JSON untouched,
+  validates every record before writing, supports dry-run, is
+  idempotent, errors on conflict, and verifies the destination
+  record by record. Rollback is pointing back at JSON and deleting
+  the experimental DB; no reverse migration is needed.
+- Limits: **Linux amd64 only; ARM64, musl, and Windows are
+  NOT VERIFIED.** The abstraction lives in the experimental crate,
+  not in the panel; wiring it into the panel is separate v1.1.0 work.
 
-Adopt B only if the benchmark shows a material win where it hurts —
-for example accounting or concurrency pain at realistic user counts
-that option A's journal cannot fix — **and** binary/RSS growth stays
-within limits the maintainer sets after seeing the numbers, **and**
-ARM64/musl release builds work in CI, **and** migration/rollback above
-is implemented and tested. Otherwise keep A and spend the effort on the
-transaction journal. "SQLite is standard" is not by itself a reason;
-neither is "JSON is simple" if the measurements show it failing.
+## Decision criteria and recommendation
+
+**Recommendation: option A — keep JSON as the main backend** and keep
+the storage abstraction ready. SQLite returns only as an **opt-in**
+backend (bundled, not system-linked) if a real deployment passes
+roughly 1,000 users or accounting write rates make the O(N) rewrite
+hurt in practice — and then only with the migration/rollback work
+above implemented and tested, ARM64/musl builds proven in CI, and
+binary/RSS growth accepted by the maintainer with these numbers in
+hand. At the user counts Grandgetta actually targets (weak, free,
+no-root servers), the measured win does not pay for +247% binary
+size and the end of the zero-dependency property. "SQLite is
+standard" is not by itself a reason; neither is "JSON is simple" if
+future measurements at real scale show it failing.
 
 ## Open questions for the community
 

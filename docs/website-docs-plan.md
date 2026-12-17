@@ -132,8 +132,11 @@ Sync rules:
    do — and the site renders that caveat.
 2. The site build fails (or renders a visible stale banner) if
    `generated_at` is older than the latest release, if
-   `public_release.version` disagrees with the repo `VERSION`/
-   stable pin, or if any rendered claim lacks a `results` entry.
+   `public_release.version` disagrees with the repo `STABLE_VERSION`
+   file (currently **1.0.7** — the public stable pin; `VERSION`
+   holds the experimental development version 1.0.8 and must never
+   be the comparison target, or this check would fail permanently),
+   or if any rendered claim lacks a `results` entry.
 3. RUNNING results render with their planned end time and the words
    "no result yet". When a soak finishes, the entry is updated with
    the verified log outcome — PASS, FAIL, or INTERRUPTED — never

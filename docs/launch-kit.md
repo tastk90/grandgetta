@@ -28,13 +28,43 @@ everywhere at once.
 - Rust core, zero dependencies (`std` only). Panel measured at
   roughly 3 MB idle RSS (**panel only** — no full-stack 128 MB claim;
   exact figures, scope, and hashes in
-  `docs/en/validation-handbook.md`). Go fallback core is experimental
-  and panel-only (GG-04/GG-71 open).
-- **Public stable v1.0.7. v1.0.8 is experimental and NO-GO**: open
-  findings GG-04 (Go parity), GG-59 (env-as-state), GG-71 (Go user
-  management/accounting absent, explicit 501), 24-hour soak
-  unfinished (three attempts INTERRUPTED by host reboots; two runs
-  in progress at last update — never quote as passed).
+  `docs/en/validation-handbook.md`). The ~1.2 MB binary figure belongs
+  to the **experimental v1.0.8 candidate**, not to stable v1.0.7 —
+  always label it experimental when quoted. Go fallback core is
+  experimental and panel-only (GG-04/GG-71 open); its `/api/configs`
+  route is a static stub note, not config management, while
+  users/me/configs15/carrier return explicit 501.
+- Panel UI identity, stated accurately: the panel/subscription UI
+  currently shipped is the **original Sanaei 3x-ui UI**, unchanged,
+  until the final Grandgetta UI is designed; the DLN Liquid Circle UI
+  is the maintainer's target design, not what ships today.
+  `docs/index.html` is an intro page, not the panel UI.
+- Non-affiliation (include in every launch text): Grandgetta is not affiliated with or endorsed by Sanaei/3x-ui, Marzban, Hiddify, or any other panel project it can manage or interoperate with.
+  The mascot/branding is likewise not affiliated with Sesame Workshop
+  or the Muppets.
+- **Public stable v1.0.7. v1.0.8 is experimental and NO-GO.** Latest
+  verified candidate state (2026-12-17): CI green on commit
+  `a934f6c` — 11 checks successful, `attest-rc` skipped by design.
+  Audit findings GG-48..GG-70, GG-02, and GG-05 are fixed with
+  regression tests; **GG-59, GG-71, and GG-04 remain open/mitigated**.
+  Green CI does not make it a release: two 24-hour soaks are running
+  and **neither has passed** (earlier attempts were INTERRUPTED by
+  host reboots; never quote a running soak as passed). Development is
+  frozen at that candidate pending soak verification.
+- Memory-cap scope, stated accurately: the 128/256/512 MB memory-cap
+  checks in CI are **CLI-only** (`version` and `toggles --json` under
+  the cap in `tests/acceptance.sh`, not `serve`). They are not
+  panel-serving or full-stack (panel + engine + Tor) evidence.
+- SQLite research (isolated experiment, not integrated): the
+  recommendation is **A — JSON stays the default/main backend**;
+  revisit SQLite only as opt-in beyond roughly 1,000 users or when
+  accounting write rates make the O(N) rewrite cost real. Numbers
+  (shared x86_64 VM, synthetic data): at 10,000 users SQLite-WAL
+  updates ~187× and concurrent throughput ~144× JSON; below ~100
+  users the difference was negligible; bundled SQLite added ~1.09 MB
+  (+247%) to the experimental binary. ARM64/musl/Windows NOT
+  VERIFIED. SQLite is a proposal/discussion, never a shipped feature
+  in any launch text.
 - Not verified / blocked: DNS packet capture (BLOCKED), clean-VM
   install (BLOCKED), ARM64 hardware and Windows (NOT VERIFIED), Iran
   carrier behaviour from outside, real per-protocol handshakes in
@@ -49,7 +79,8 @@ everywhere at once.
 
 > Control the chaos. Lightweight, fail-closed proxy/VPN management
 > layer for weak and no-root servers — zero-dependency Rust panel,
-> honest verification, fully free forever (GPL-3.0).
+> honest verification, fully free forever (GPL-3.0). Not affiliated
+> with Sanaei/3x-ui, Marzban, or Hiddify.
 
 ## 2. Technical description (one paragraph, for directories/listings)
 
@@ -65,8 +96,11 @@ everywhere at once.
 > direct fallback. Every published measurement carries version,
 > commit, scope (panel/engine/full-stack), and status — including
 > FAIL, BLOCKED, and INTERRUPTED results. Public stable v1.0.7;
-> v1.0.8 is an experimental NO-GO candidate. Fully free forever,
-> including commercial use.
+> v1.0.8 is an experimental NO-GO candidate (CI green on the frozen
+> candidate, soaks still running, GG-04/GG-59/GG-71 open). The panel
+> UI currently shipped is the original Sanaei 3x-ui UI; the DLN
+> Liquid Circle UI is the target design. Fully free forever,
+> including commercial use. Grandgetta is not affiliated with or endorsed by Sanaei/3x-ui, Marzban, Hiddify, or any other panel project it can manage or interoperate with.
 
 ## 3. Persian Telegram introduction (draft)
 
@@ -82,14 +116,19 @@ everywhere at once.
 > بلاک می‌کنه، مستقیم نمی‌شه که نشت بده.
 >
 > صادقانه بگم چی هنوز تموم نیست: نسخهٔ پایدار عمومی 1.0.7 ـه؛
-> 1.0.8 هنوز آزمایشی و NO-GO ـه، تست پایداری ۲۴ ساعته‌اش تموم
-> نشده (چند تلاش به‌خاطر ری‌بوت میزبان قطع شد)، روی ARM64 و ویندوز
-> تأیید نشده و حسابرسی امنیتی مستقل هم نداره. توسعه‌اش با کمک هوش
-> مصنوعیه و خودم بازبینی و تصمیم‌گیری می‌کنم.
+> 1.0.8 هنوز آزمایشی و NO-GO ـه (CI کاندید فریز سبزه و GG-48 تا
+> GG-70 و GG-02 و GG-05 رفع شدن، اما GG-04 و GG-59 و GG-71 بازن و
+> دو تست پایداری ۲۴ ساعته هنوز در حال اجراست و هیچ‌کدام قبول نشده؛
+> چند تلاش قبلی به‌خاطر ری‌بوت میزبان قطع شد)، روی ARM64 و ویندوز
+> تأیید نشده و حسابرسی امنیتی مستقل هم نداره. رابط پنل فعلی UI اصلی
+> Sanaei 3x-ui ـه و DLN Liquid Circle طراحی هدفه. توسعه‌اش با کمک
+> هوش مصنوعیه و خودم بازبینی و تصمیم‌گیری می‌کنم.
 >
 > چیزی که بیشتر از هرچیزی لازم دارم ستاره نیست؛ گزارش تسته — مخصوصاً
 > روی سرور ضعیف، بدون روت یا اشتراکی، حتی اگه نصب ناموفق باشه.
 > ایشوهای باز با معیار پذیرش مشخص توی ریپو هستن.
+>
+> گرندگتا وابسته یا مورد تأیید Sanaei/3x-ui، مرزبان، هیدیفای یا هیچ پروژهٔ پنل دیگری که مدیریت یا با آن کار می‌کند نیست.
 >
 > https://github.com/tastk90/grandgetta
 
@@ -120,9 +159,13 @@ Rewrite in the maintainer's own words before posting.
 > every number, including the failures.
 >
 > Honest state: public stable is v1.0.7. v1.0.8 is experimental and
-> NO-GO — open findings include Go-fallback parity (GG-04/GG-71)
-> and env-as-state (GG-59); the 24h soak has been interrupted three
-> times by host reboots and is still running, not passed. ARM64 and
+> NO-GO — CI is green on the frozen candidate (`a934f6c`, 11 checks,
+> attest-rc skipped by design) and GG-48..GG-70/GG-02/GG-05 are
+> fixed, but Go-fallback parity (GG-04/GG-71) and env-as-state
+> (GG-59) remain open; two 24h soaks are running and neither has
+> passed (earlier attempts were interrupted by host reboots). The
+> panel UI shipped today is the original Sanaei 3x-ui UI; DLN Liquid
+> Circle is the target design. ARM64 and
 > Windows are not verified, DNS packet capture and clean-VM install
 > are blocked in my test environment, and there has been no
 > independent security audit. Development is AI-assisted; I review
@@ -132,6 +175,8 @@ Rewrite in the maintainer's own words before posting.
 > is not stars: it's critique of the zero-dependency trade-off and
 > install reports from weak/no-root machines, failed ones included.
 > Open validation tasks with acceptance criteria are in the repo.
+>
+> Grandgetta is not affiliated with or endorsed by Sanaei/3x-ui, Marzban, Hiddify, or any other panel project it can manage or interoperate with.
 >
 > https://github.com/tastk90/grandgetta
 
@@ -165,18 +210,22 @@ Post only when the maintainer can stay and answer for several hours.
 > fallback implements part of the panel surface and is explicitly
 > experimental — parity is an open finding, not a claim.
 >
-> What is not done, stated up front: v1.0.8 is NO-GO (open findings
-> GG-04/GG-59/GG-71), the 24-hour soak is unfinished after three
-> host-reboot interruptions, ARM64/Windows are unverified, DNS
+> What is not done, stated up front: v1.0.8 is NO-GO (CI green on
+> the frozen candidate `a934f6c` and GG-48..GG-70/GG-02/GG-05 fixed,
+> but GG-04/GG-59/GG-71 open), two 24-hour soaks are running and
+> neither has passed (earlier attempts died to host reboots),
+> ARM64/Windows are unverified, DNS
 > packet capture and clean-VM install are blocked in my
 > environment, and there is no independent security audit.
 > Development is AI-assisted; I review, decide, and answer for it.
 > The validation handbook in the repo records PASS/FAIL/BLOCKED/
 > INTERRUPTED results with commit and scope, failures included.
 >
-> Fully free forever including commercial use, GPL-3.0. Happy to
-> answer questions about the zero-dependency trade-off or running on
-> no-root hosts.
+> Fully free forever including commercial use, GPL-3.0. The panel UI
+> shipped today is the original Sanaei 3x-ui UI (DLN Liquid Circle is
+> the target design). Grandgetta is not affiliated with or endorsed by Sanaei/3x-ui, Marzban, Hiddify, or any other panel project it can manage or interoperate with.
+> Happy to answer questions about the zero-dependency trade-off or
+> running on no-root hosts.
 
 ## 6. GitHub Discussions welcome (draft)
 
@@ -202,21 +251,110 @@ Post only when the maintainer can stay and answer for several hours.
 > we. "Verified" means a real client completed a real connection;
 > config generation alone is "unverified", and that's a fine thing
 > to report as-is.
+>
+> Grandgetta is not affiliated with or endorsed by Sanaei/3x-ui, Marzban, Hiddify, or any other panel project it can manage or interoperate with.
 
-## 7. Rust community drafts (merged from announcements-drafts)
+## 7. Rust community drafts (ready text, still DRAFT — not published)
 
-Persian Rust community and Rust Users Forum / r/rust variants from
-the earlier drafts remain valid in structure — engineering problem,
-three decisions to critique (zero-dependency hand-rolled
-JSON/SHA-256 with openssl delegation; fail-closed randomness;
-local-signals-only carrier ordering), honest limits, free forever —
-with these mandatory updates before any use: stable v1.0.7 /
-v1.0.8 NO-GO wording, GG-04/GG-59/GG-71 named, soak described as
-interrupted/running (never passed), AI-assisted development
-disclosed up front, and panel-RSS figures quoted panel-only with a
-handbook link. Community rules (self-promotion, AI-content,
-announcement categories) must be re-checked at posting time, and
-the maintainer posts as a participant who stays to answer.
+Venue note: Persian Rust community, Rust Users Forum, or r/rust —
+re-check each venue's self-promotion, AI-content, and announcement
+rules at posting time; the maintainer posts as a participant who
+stays to answer, in their own words.
+
+### English (Rust Users Forum / r/rust)
+
+> Title: Grandgetta — a zero-dependency Rust management layer for
+> weak, no-root proxy/VPN servers; critique wanted
+>
+> I maintain Grandgetta, an open-source (GPL-3.0-or-later, fully free
+> forever including commercial use) management layer for servers too
+> weak, shared, or rootless for conventional panels. It is not a new
+> protocol: it installs, configures, health-checks, backs up, and
+> repairs existing sing-box/Xray cores, picks a profile from measured
+> RAM/disk, and orders configs by carrier using only local signals.
+>
+> Three engineering decisions I want critiqued:
+>
+> 1. **Zero dependencies, `std` only.** JSON and SHA-256/HMAC are
+>    hand-rolled with known-vector tests; AES/TLS are delegated to
+>    system `openssl`, fail-closed when absent — no hand-rolled
+>    ciphers. Payoff: a small binary (the ~1.2 MB figure is the
+>    experimental v1.0.8 candidate, labelled as such), offline builds,
+>    no dependency tree to audit. Cost: more code we own, and no
+>    independent security audit yet.
+> 2. **Fail-closed randomness and privacy.** Randomness comes from
+>    `/dev/urandom` and errors instead of falling back; privacy mode
+>    detours encrypted DNS through the proxy, blocks plain HTTP, and
+>    has no direct fallback.
+> 3. **Local-signals-only carrier ordering.** Nothing is sent to a
+>    third-party lookup; "verified" means a real client completed a
+>    real connection, and config generation alone is reported as
+>    unverified.
+>
+> Honest state: public stable is v1.0.7. v1.0.8 is experimental and
+> NO-GO — CI is green on the frozen candidate (`a934f6c`, 11 checks
+> successful, `attest-rc` skipped by design) and findings
+> GG-48..GG-70, GG-02, and GG-05 are fixed, but GG-04 (Go parity),
+> GG-59 (env-as-state), and GG-71 (Go user management/accounting)
+> remain open, and two 24-hour soaks are running with neither passed
+> yet. Memory-cap checks in CI are CLI-only (`version`/`toggles`
+> under 128/256/512 MB caps), not a serving full stack; panel idle
+> RSS is around 3 MB, panel only. ARM64 and Windows are not verified.
+> The panel UI shipped today is the original Sanaei 3x-ui UI; the DLN
+> Liquid Circle UI is the target design. A recent isolated SQLite
+> storage experiment recommended keeping JSON as the default backend
+> (SQLite only as a possible opt-in at much larger user counts) —
+> that discussion, with numbers, is in the repo.
+>
+> Development is AI-assisted; I review, decide, and answer for the
+> result. What I want is critique of the zero-dependency trade-off
+> and install/test reports from weak, no-root, or shared machines —
+> failed ones included. Prioritized contribution items with
+> acceptance criteria are in `docs/en/community-issues.md`.
+>
+> """+NA_EN+"""
+>
+> https://github.com/tastk90/grandgetta
+
+### Persian (جامعهٔ Rust فارسی)
+
+> سلام. گرندگتا رو معرفی می‌کنم؛ لایهٔ مدیریت متن‌باز و کاملاً رایگان
+> (شخصی و تجاری، GPL-3.0) برای سرورهای ضعیف، اشتراکی و بدون روت که
+> پنل‌های معمول روشون جا نمی‌شن. پروتکل جدید نیست؛ هسته‌های موجود
+> sing-box و xray رو نصب، پیکربندی، بررسی، بک‌آپ و تعمیر می‌کنه،
+> پروفایل رو از RAM و دیسک اندازه‌گیری‌شده انتخاب می‌کنه و کانفیگ‌ها
+> رو فقط با سیگنال محلی بر اساس اپراتور مرتب می‌کنه.
+>
+> سه تصمیم مهندسی که نقدشون رو می‌خوام: (۱) هستهٔ راست بدون هیچ
+> وابستگی، فقط `std` — JSON و SHA-256/HMAC دستی با تست بردار شناخته‌شده،
+> AES/TLS واگذارشده به `openssl` سیستمی و بسته‌شونده وقتی نیست؛ عدد
+> حدود ۱٫۲ مگابایت باینری مال کاندید آزمایشی 1.0.8 است و همان‌طور
+> برچسب می‌خورد. (۲) تصادفی‌سازی و حریم خصوصی بسته‌شونده: خطا به‌جای
+> fallback، DNS رمزنگاری‌شده از داخل پروکسی، HTTP ساده مسدود و بدون
+> مسیر مستقیم. (۳) مرتب‌سازی اپراتوری فقط با سیگنال محلی، بدون ارسال
+> چیزی به سرویس بیرونی؛ «تأییدشده» یعنی کلاینت واقعی اتصال واقعی
+> کامل کرده باشد.
+>
+> وضعیت صادقانه: پایدار عمومی 1.0.7 است؛ 1.0.8 آزمایشی و NO-GO است —
+> CI کاندید فریز (`a934f6c`) سبز است (۱۱ بررسی موفق، `attest-rc` طبق
+> طراحی رد شده) و GG-48 تا GG-70 و GG-02 و GG-05 رفع شده‌اند، اما
+> GG-04 و GG-59 و GG-71 بازند و دو تست پایداری ۲۴ ساعته در حال
+> اجراست و هیچ‌کدام هنوز قبول نشده‌اند. تست سقف حافظه در CI فقط CLI
+> است (`version` و `toggles` زیر سقف‌های ۱۲۸/۲۵۶/۵۱۲)، نه تمام‌پشتهٔ
+> در حال سرویس؛ RSS بی‌کار پنل حدود ۳ مگابایت و فقط پنل است. ARM64 و
+> ویندوز تأیید نشده‌اند. رابط پنل فعلی UI اصلی Sanaei 3x-ui است و
+> DLN Liquid Circle طراحی هدف است. آزمایش ایزولهٔ اخیر SQLite توصیه
+> کرد JSON پیش‌فرض بماند (SQLite فقط opt-in احتمالی در شمار کاربر
+> خیلی بالاتر)؛ بحث و اعدادش در ریپو هست.
+>
+> توسعه با کمک هوش مصنوعی است و خودم بازبینی، تصمیم‌گیری و پاسخ‌گویی
+> می‌کنم. چیزی که می‌خوام نقد موازنهٔ بدون‌وابستگی و گزارش تست روی
+> ماشین ضعیف/بدون روت/اشتراکی است، حتی ناموفق. موردهای اولویت‌دار
+> مشارکت با معیار پذیرش در `docs/fa/community-issues.md` هستند.
+>
+> """+NA_FA+"""
+>
+> https://github.com/tastk90/grandgetta
 
 ## 8. FAQ (draft answers)
 
@@ -232,16 +370,19 @@ for established transports. A protocol counts as working only where
 a real client completed a real connection.
 
 **Does the whole stack run in 128 MB?**
-That is not claimed. The panel alone passes 128/256/512 MB
-memory-cap tests in CI and idles around 3 MB RSS; panel + engine +
+That is not claimed. The 128/256/512 MB memory-cap checks in CI are
+CLI-only — `version` and `toggles --json` under the cap, not `serve`
+— and the panel idles around 3 MB RSS (panel only). Panel + engine +
 Tor together under 128 MB serving traffic has not been measured.
 See the validation handbook for scope-precise figures.
 
 **Why zero dependencies? Hand-rolled crypto sounds dangerous.**
 JSON and SHA-256/HMAC are hand-rolled and tested against known
 vectors; AES/TLS are delegated to system `openssl`, fail-closed
-when absent — no hand-rolled ciphers. The payoff is a ~1.2 MB
-binary, offline builds, and no dependency tree to audit. The cost
+when absent — no hand-rolled ciphers. The payoff is a small binary
+(~1.2 MB for the experimental v1.0.8 candidate — that figure is
+experimental, not the stable release), offline builds, and no
+dependency tree to audit. The cost
 is real: more code we own, no independent audit yet. That trade-off
 is exactly what we ask reviewers to attack.
 
@@ -253,11 +394,30 @@ makes unsupervised changes. Separately, development of the project
 itself is AI-assisted and disclosed.
 
 **Why is v1.0.8 not released if CI is green?**
-Green CI is necessary, not sufficient. Open findings GG-04/GG-59/
-GG-71, an unfinished 24-hour soak (interrupted three times by host
-reboots, currently running), blocked DNS packet capture and
-clean-VM install, and unverified ARM64/Windows keep it NO-GO.
-Shipping anyway would break the project's own verification rules.
+Green CI is necessary, not sufficient. CI is green on the frozen
+candidate `a934f6c` (11 checks successful, `attest-rc` skipped by
+design) and GG-48..GG-70/GG-02/GG-05 are fixed, but GG-04/GG-59/
+GG-71 remain open, two 24-hour soaks are running and neither has
+passed (earlier attempts were interrupted by host reboots), DNS
+packet capture and clean-VM install are blocked in the maintainer's
+environment, and ARM64/Windows are unverified. That keeps it NO-GO;
+shipping anyway would break the project's own verification rules.
+
+**Is SQLite coming / is state moving out of JSON?**
+Not decided and not integrated. An isolated experiment recommended
+keeping JSON as the default/main backend, revisiting SQLite only as
+opt-in beyond roughly 1,000 users or when accounting write rates
+make the O(N) rewrite cost real (at 10,000 synthetic users
+SQLite-WAL was ~187× faster on updates, but bundled SQLite added
+~1.09 MB, +247%, to the experimental binary; below ~100 users the
+difference was negligible). The architecture discussion is open in
+the repo; no launch text should present SQLite as shipped.
+
+**Is Grandgetta affiliated with 3x-ui / Marzban / Hiddify?**
+No. Grandgetta is not affiliated with or endorsed by Sanaei/3x-ui, Marzban, Hiddify, or any other panel project it can manage or interoperate with. The panel UI
+currently shipped is the original Sanaei 3x-ui UI, unchanged, until
+the final Grandgetta UI (DLN Liquid Circle target) is designed;
+attribution stays with the original projects.
 
 **Can the server owner see my traffic?**
 On a single-server setup the owner sees user IP, destination
@@ -292,9 +452,10 @@ lightweight layer, which is roadmap, not current fact.
 **"Go fallback that's incomplete is a security hole."**
 It was a silent-substitution risk; that's GG-04, still open and
 labelled as such. Current state: Go core is experimental,
-panel-only, opt-in only in the installer, missing user management/
-accounting returns explicit 501 (GG-71), and docs no longer claim
-API parity. Incomplete and labelled beats incomplete and hidden;
+panel-only, opt-in only in the installer, missing user management,
+accounting, configs15, and carrier return explicit 501 (GG-71;
+`/api/configs` is a static stub note, not config management), and
+docs no longer claim API parity. Incomplete and labelled beats incomplete and hidden;
 full parity or removal is the fix, not marketing.
 
 **"Env vars as state (GG-59) is a design smell."**

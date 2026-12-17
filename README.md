@@ -53,11 +53,15 @@ audit state, including what is still open.
   user management with volume caps and expiry, subscription/config
   generation, health checking, encrypted backup, and self-update
   with rollback.
-- Rule-based automation ("smart intake"): budget, root access,
-  measured RAM/disk, carrier, and risk inputs select a profile
-  (economic / balanced / antifilter / selling / privacy) with
-  explicit, inspectable rules. Every feature is individually
-  toggleable.
+- Rule-based automation ("smart intake" / `intake-full`): budget,
+  user count, goal (personal/selling), root access, domain
+  availability, carriers, server country, monthly volume, RAM/CPU
+  (supplied, or probed by `smart`), clean-IP state, risk tolerance,
+  privacy/ultra flags, and UDP availability select a base profile
+  (economic / balanced / antifilter / selling) with explicit,
+  inspectable rules. Privacy is a modifier layered on a base profile
+  (`privacy+<profile>`), not a fifth base profile. Every feature is
+  individually toggleable.
 - Honest about verification: the checker reports only the probes it
   actually ran, saved settings are reported as saved-not-applied
   until a restart applies them, and unmeasured numbers are labelled
@@ -98,9 +102,15 @@ clients ──► Xray / sing-box (external engines, carry the traffic)
 - **Engines**: Xray and sing-box are external programs that
   Grandgetta configures. Root installs can also set up the GPL-3.0
   3x-ui panel core underneath; the standalone Rust panel serves its
-  own subscription/status pages. The panel UI design is the
-  maintainer's DLN Liquid Circle, kept verbatim — it is not
-  redesigned by contributors.
+  own subscription/status pages. **Panel UI identity, stated
+  plainly:** the panel UI currently shipped is the original Sanaei
+  3x-ui panel UI, exactly as shipped inside 3x-ui, until the final
+  Grandgetta UI is designed. `docs/index.html` is only the intro /
+  project page, not the panel UI. The maintainer's DLN Liquid Circle
+  design is the target for that final UI and, once adopted, is to be
+  kept verbatim — it is not the UI shipped today, and contributors
+  must not redesign or replace the panel UI without explicit
+  maintainer approval.
 - **Protocols** (engine permitting): VLESS + Reality, VLESS + XHTTP,
   VLESS + WebSocket + TLS behind a CDN, Trojan, Shadowsocks 2022,
   Hysteria2, WireGuard, TUIC v5 (client export), MTProto, SOCKS5/HTTP,
@@ -136,27 +146,42 @@ Architecture in depth: [docs/en/architecture-handbook.md](docs/en/architecture-h
 
 ## Measured footprint
 
-Measurements, not marketing numbers. The figures below are from the
-**v1.0.8 candidate** (unreleased) unless stated otherwise; they
-describe the Grandgetta panel process only, on loopback, and say
-nothing about proxy throughput or behaviour on a filtering network.
+Measurements, not marketing numbers — and three different things
+must not be conflated: **historical** measurements of earlier builds,
+measurements on a **patched-engine test copy**, and the **final
+v1.0.8 candidate**. Exact final-candidate RSS/binary-size figures
+previously quoted here have been removed: their raw evidence
+(hardware, kernel, date, raw output) is not in this repository, so
+under this project's own rule they are unverified-in-repo and must
+not be quoted until that evidence is committed. What can be stated
+is that the experimental v1.0.8 candidate binary is roughly
+~1.2 MB (experimental, unreleased — not the stable v1.0.7 binary).
 
-| Metric | Measured |
-|---|---|
-| Panel idle RSS | ~3.0–3.2 MB |
-| Panel peak RSS, 50 user records under load | 4,712 KB |
-| Candidate binary size | 1,213,944 bytes (sha256 `a2de19538810b85feecdcbea706ec0601e2ef57abadb1886fe1c0d2434482f74`) |
-| Rust test suite on the candidate | 115/115 tests passing; CI green on commit `a934f6c` |
+Historical comparison (earlier 1.0.8 development build vs public
+v1.0.7, same conditions, loopback, panel process only; 240 requests /
+24 threads, RSS sampled every 10 ms — see the
+[validation handbook](docs/en/validation-handbook.md) for the full
+record):
+
+| Metric (historical) | Earlier 1.0.8 dev | Public v1.0.7 |
+|---|---|---|
+| Panel idle RSS, 1/10/50 user records | 3,076 / 3,116 / 3,188 KB | 2,972 / 3,036 / 3,024 KB |
+| Panel peak RSS, 1/10/50 user records | 3,840 / 3,916 / 4,728 KB | 3,652 / 3,792 / 4,376 KB |
+| Rust test suite on the frozen candidate | 115/115 tests passing; CI green on commit `a934f6c` | — |
 
 Methodology caveats: RSS is `VmRSS` from `/proc`, which counts
 shared pages in full per process; it is not a cgroup total. The
 engines are separate processes and use far more memory than the
-panel (in the same candidate measurements, Xray peaked around
-32–39 MB and sing-box around 56–59 MB). Grandgetta makes **no
-full-stack 128 MB claim**: panel + engine + optional Tor under an
-enforced 128 MB limit has not been proven, and
+panel. In that same historical run Xray peaked at
+31,764 / 33,384 / 38,572 KB, while sing-box peaked at
+55,816 / 56,624 / 58,944 KB — **but the sing-box figure was measured
+on a labelled patched test copy with `v2ray_api` removed, not on an
+official sing-box build**, and must not be quoted as an official
+sing-box measurement. Grandgetta makes **no full-stack 128 MB
+claim**: panel + engine + optional Tor under an enforced 128 MB
+limit has not been proven, and
 [docs/en/benchmark.md](docs/en/benchmark.md) lists exactly what is
-and is not measured. Reproduce the numbers yourself with
+and is not measured. Reproduce measurements yourself with
 `bash tests/benchmark.sh`.
 
 ## Install (stable v1.0.7)
@@ -169,8 +194,8 @@ Details and honest limits: [docs/en/install.md](docs/en/install.md).
 Root install — read the dry-run plan before applying anything:
 
 ```bash
-git clone https://github.com/tastk90/grandgetta.git
-cd grandgetta
+git clone --branch v1.0.7 --depth 1 https://github.com/tastk90/grandgetta.git
+cd grandgetta   # pinned to the public stable release, not the dev tree
 bash install.sh --dry-run   # plan only, changes nothing
 sudo bash install.sh
 ```
@@ -233,8 +258,14 @@ link anywhere public. Follow [SECURITY.md](SECURITY.md): contact
 the maintainer privately through GitHub.
 
 Release binaries ship with `SHA256SUMS.txt` and GitHub
-build-provenance attestations; the installer and updater refuse
-downloads they cannot verify.
+build-provenance attestations. By default the installer and updater
+refuse downloads they cannot verify against a checksum — with one
+explicit, loudly-warned escape hatch: an operator who sets
+`GAK_ALLOW_UNVERIFIED=1` accepts an unverified download at their own
+risk. Attestation checking is warning-only when the `gh` CLI is
+missing or unauthenticated (SHA256 is still verified); set
+`GAK_REQUIRE_ATTESTATION=1` to make attestation mandatory. See
+[SECURITY.md](SECURITY.md).
 
 ## License
 

@@ -107,14 +107,19 @@ No dedicated page yet. What exists today:
 ## Benchmarks
 
 - [Benchmark methodology and what is not measured](en/benchmark.md) · [بنچمارک](fa/benchmark.md)
+- [Validation handbook: the evidence record (English only)](en/validation-handbook.md)
+- [SQLite storage ADR proposal](en/sqlite-adr.md) · [سند تصمیم SQLite](fa/sqlite-adr.md)
+- [Translation status](translation-status.md)
 - [Rust vs Go measurements](en/rust-vs-go.md)
 
 ## Release History
 
 - [Changelog](../CHANGELOG.md) · [تغییرات](../CHANGELOG.fa.md)
 - [Release policy: stable vs development vs candidates, release gates](../RELEASE-POLICY.md)
-- [Roadmap](../ROADMAP.md) — goals, not claims; anything below "Now"
-  is planned, not implemented.
+- [Roadmap](../ROADMAP.md) — goals, not claims; the version plan
+  there (1.0.8 experimental/NO-GO, then 1.0.9 / 1.1.0 / 1.2.0 and
+  unscheduled future work) is planned, not implemented, except where
+  a section explicitly records shipped stable v1.0.7 behaviour.
 - [GitHub Releases](https://github.com/tastk90/grandgetta/releases)
 
 ## Project Philosophy
