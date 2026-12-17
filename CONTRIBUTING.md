@@ -10,6 +10,21 @@ contributors are credited (see Recognition below).
 Project: https://github.com/tastk90/grandgetta
 Persian version of this guide: [CONTRIBUTING.fa.md](CONTRIBUTING.fa.md)
 
+Current status, stated plainly so you aim at the right target: the public
+stable release is **v1.0.7**. Version **1.0.8 is experimental and
+unreleased** — it is in validation and is **NO-GO** for release until its
+soak and remaining release gates pass (see [RELEASE-POLICY.md](RELEASE-POLICY.md)
+and [ROADMAP.md](ROADMAP.md)). Work against `main`/the development branch
+is welcome; do not describe 1.0.8 features as shipped.
+
+Grandgetta is currently a single-maintainer project. Decisions, review,
+and releases rest with the owner-maintainer (see
+[GOVERNANCE.md](GOVERNANCE.md) and [MAINTAINERS.md](MAINTAINERS.md)).
+That means review can be slow. It does not mean contributions are
+unwelcome — testing reports and small, well-scoped PRs are the fastest
+way in. There is no contributor license agreement to sign; by opening a
+PR you offer your change under the project's existing license.
+
 ## Ways to contribute
 
 You do not need to write Rust to help. In rough order of how much the
@@ -30,6 +45,19 @@ project needs them right now:
   contribution.
 - **Review pull requests.** Especially in the sensitive areas listed
   below.
+
+## Picking up work
+
+- Start from [docs/en/community-issues.md](docs/en/community-issues.md):
+  scoped drafts classified by label (`good first issue`, `help wanted`,
+  `documentation`, `testing`, `security`, `performance`, `architecture`).
+  Those drafts are **not yet published as GitHub issues** unless the file
+  says otherwise — claim one by opening an issue with its exact title and
+  saying you are taking it, so two people do not duplicate the work.
+- Comment before starting anything large. If an issue has had no update
+  for a long time, ask whether it is still wanted rather than assuming.
+- A testing report on real hardware counts as a contribution on its own;
+  you do not need to also fix what you find.
 
 ## Development setup (one command)
 
@@ -75,9 +103,12 @@ bash tests/benchmark.sh               # measured numbers only; no invented figur
 Notes:
 
 - `tests/acceptance.sh` binds 127.0.0.1 on an ephemeral port and kills
-  its children on exit. Set `GG_OFFLINE=1` to skip its one network check
-  (the GitHub release-asset check), and `GG_SOAK_SECS` to change the soak
-  length.
+  its children on exit. Set `GG_OFFLINE=1` to skip the network-using
+  legs it controls: the GitHub release-asset checksum check (optional
+  skip) and the sing-box tunnel-traffic leg (a mandatory leg — skipped
+  offline it is degraded locally and a FAIL under `GG_STRICT=1`).
+  `GG_SOAK_SECS` changes the short acceptance health-loop length; it
+  is not the real 24-hour soak (`tests/soak.sh`).
 - If you change behavior, add or extend a test that fails without your
   change. A fix without a regression test will be asked for one.
 - Performance claims need `tests/benchmark.sh` output from the machine
@@ -97,10 +128,15 @@ Notes:
   fallback (`go/`) use only the standard library. A new dependency needs
   an issue with measured justification (binary size, RAM, audit surface)
   and maintainer approval before the PR.
-- Do not redesign `docs/index.html`. It is the exact DLN Liquid Circle
-  UI chosen by the maintainer; changes to it need explicit maintainer
-  approval in an issue first. The same applies to replacing the panel UI
-  wholesale.
+- Do not redesign the panel UI or `docs/index.html` without explicit
+  maintainer approval in an issue first. Identity, precisely:
+  `docs/index.html` is the intro / project page, not the panel UI.
+  The panel UI currently shipped is the original Sanaei 3x-ui UI,
+  exactly as shipped inside 3x-ui, until the final Grandgetta UI is
+  designed. DLN Liquid Circle is the maintainer's target design for
+  that final UI and, once adopted, is kept verbatim; it is not the
+  UI shipped today. The same approval rule applies to replacing the
+  panel UI wholesale.
 - No emoji in the UI or README, and please avoid emoji in docs and
   commit messages too.
 - Never commit secrets, tokens, passwords, private keys, real server
@@ -163,22 +199,27 @@ privately through GitHub.
 
 ## Recognition
 
-Contributors are credited by name or GitHub handle in the README
-contributors section and in the release notes of the version their work
-lands in. Testing reports, documentation, translations, and reviews
+Contributors are credited by name or GitHub handle in the release
+notes of the version their work lands in. (There is currently no
+contributors section in the English README; do not link to one.) Testing reports, documentation, translations, and reviews
 count the same as code for this. If your name is missing or wrong, open
 an issue and it will be fixed.
 
 ## Version plan (so you can aim your work)
 
-- **1.1** — stable daily use: install matrix, recovery, soak, real
-  protocol handshakes in the checker.
-- **1.2** — modular architecture and a standard, documented API.
-- **1.5** — manage other panels (3x-ui first, then Marzban/Hiddify).
-- **2.0** — smart infrastructure agent with admin approval and rollback
-  guardrails; nothing sensitive applies without explicit approval.
-- **2.5** — plugin ecosystem.
-- **3.0** — unified multi-server management.
+Provisional, no dates promised — see [ROADMAP.md](ROADMAP.md) for detail:
+
+- **1.0.8** — stabilization and security hardening. Experimental and
+  unreleased, NO-GO until validation (including the continuous soak)
+  passes. Open audit items GG-04, GG-59, and GG-71 remain open.
+- **1.0.9** — install and recovery hardening (clean-VM matrix, real
+  upgrade from 1.0.7, uninstall, transaction journal).
+- **1.1.0** — storage and accounting proposals, decided in the open
+  (including the [SQLite ADR](docs/en/sqlite-adr.md) discussion).
+- **1.2.0** — architecture work (modularization, standard documented API).
+- **Future, community-driven** — managing other panels, plugins,
+  multi-server, and other larger ideas, only with maintainer agreement
+  and contributors to build and maintain them.
 
 See [ROADMAP.md](ROADMAP.md) and
 [docs/en/community-issues.md](docs/en/community-issues.md) for the

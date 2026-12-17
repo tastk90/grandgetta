@@ -19,7 +19,13 @@ chk "workflow-manifest-sums" "grep -q 'MANIFEST.json' .github/workflows/release.
 chk "workflow-attests-all" "grep -q 'subject-path: \"dist/grandgetta-\*,dist/MANIFEST.json,dist/SHA256SUMS.txt\"' .github/workflows/release.yml"
 chk "docs-pinned-install" "! grep -rn 'grandgetta/main/install.sh' docs/en/install.md docs/fa/install.md docs/en/agent-install.md"
 chk "docs-version-pinned-stable" "grep -q 'grandgetta/v$STABLE/install.sh' docs/en/install.md && grep -q 'grandgetta/v$STABLE/install.sh' docs/fa/install.md"
-chk "readme-badge-stable" "grep -q 'version-v$STABLE-blue' README.md && grep -q 'version-v$STABLE-blue' README.fa_IR.md"
+# readme-badge-stable moved to tests/docs-checks.sh (2026-12-17):
+# branding assertion, separated from functional release-asset checks.
+if [ "${GG_DOCS_CHECKS:-0}" = "1" ]; then
+  chk "readme-badge-stable (docs-checks)" "grep -q 'version-v$STABLE-blue' README.md && grep -q 'version-v$STABLE-blue' README.fa_IR.md"
+else
+  echo "SKIP readme-badge-stable (docs/branding; GG_DOCS_CHECKS=1 or tests/docs-checks.sh)"
+fi
 chk "no-unreleased-default-ref" "[ \"$VER\" = \"$STABLE\" ] || ! grep -q \"GAK_REPO_REF:-v$VER\" install.sh"
 [ "$fail" = 0 ] && echo "ALL RELEASE-ASSET CHECKS PASSED" || echo "RELEASE-ASSET CHECKS FAILED"
 exit "$fail"

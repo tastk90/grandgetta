@@ -13,14 +13,35 @@ body:
         **Never paste secrets here**: no panel tokens, passwords, private
         keys, real server IPs, or live subscription links. Replace them
         with `REDACTED`. For a security vulnerability, do not open a
-        public issue at all — follow SECURITY.md and contact the
-        maintainer privately through GitHub.
+        public issue at all — use GitHub private vulnerability reporting
+        (Security tab, "Report a vulnerability") per SECURITY.md.
+
+        Note: v1.0.7 is the public stable release. v1.0.8 is experimental
+        and unreleased (NO-GO until validation passes); if you are testing
+        a development build, give the exact commit.
   - type: input
     id: version
     attributes:
       label: Grandgetta version
       description: Output of `grandgetta version`, or the release tag you installed.
-      placeholder: "1.0.6"
+      placeholder: "1.0.7 (latest stable)"
+    validations:
+      required: true
+  - type: input
+    id: commit
+    attributes:
+      label: Commit (only if built from source / testing a development build)
+      description: Full or short commit hash. Leave empty for a release install.
+      placeholder: "a934f6c"
+  - type: dropdown
+    id: core
+    attributes:
+      label: Core
+      description: The Go core is experimental and panel-only (no user management or accounting); saying which core you run prevents misdiagnosis.
+      options:
+        - Rust core (default)
+        - Go core (experimental, panel-only)
+        - I do not know
     validations:
       required: true
   - type: dropdown
@@ -88,5 +109,7 @@ body:
       options:
         - label: I removed all secrets, tokens, private keys, real server IPs, and live subscription links from this report.
           required: true
-        - label: This is not a security vulnerability report (those go privately through GitHub, per SECURITY.md).
+        - label: This is not a security vulnerability report (those go through GitHub private vulnerability reporting, per SECURITY.md).
+          required: true
+        - label: I searched existing issues and this is not already reported.
           required: true
