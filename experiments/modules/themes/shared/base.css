@@ -1,0 +1,70 @@
+/* Shared component styles for all five theme prototypes (Module A).
+   Every visual value comes from CSS custom properties set by renderer.js
+   from validated token JSON — no theme-specific CSS exists anywhere.
+   Prototype only: this does not replace the panel UI. */
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font-family: var(--font); font-size: var(--font-size);
+  line-height: var(--line-height); font-weight: var(--body-weight);
+  letter-spacing: var(--letter-spacing);
+  transition: background-color var(--duration) var(--easing), color var(--duration) var(--easing);
+}
+main { max-width: 960px; margin: 0 auto; padding: calc(var(--space) * 4); display: grid; gap: calc(var(--space) * 4); }
+h1, h2 { font-weight: var(--heading-weight); margin: 0; }
+h1 { font-size: 1.6em; } h2 { font-size: 1.15em; }
+a { color: var(--accent); }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; border-radius: var(--radius-sm); }
+.banner {
+  background: var(--surface-muted); border: 1px solid var(--border);
+  border-radius: var(--radius-md); padding: calc(var(--space) * 2) calc(var(--space) * 3);
+  color: var(--muted); font-size: 0.9em;
+}
+header.top { display: flex; flex-wrap: wrap; align-items: center; gap: calc(var(--space) * 3); justify-content: space-between; }
+.pill { border: 1px solid var(--border); border-radius: 999px; padding: 0.15em 0.8em; font-size: 0.9em; background: var(--surface); }
+.pill[data-state="healthy"] { color: var(--success); }
+.pill[data-state="unavailable"] { color: var(--danger); }
+button, input, select {
+  font: inherit; color: var(--text); background: var(--surface);
+  border: 1px solid var(--border); border-radius: var(--radius-sm);
+  padding: calc(var(--space) * 1.2) calc(var(--space) * 2.4);
+}
+button { cursor: pointer; transition: background-color var(--duration) var(--easing); }
+button:hover { background: var(--surface-muted); }
+button.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+button[disabled] { opacity: 0.55; cursor: not-allowed; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: calc(var(--space) * 3); }
+.card {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius-lg); box-shadow: var(--shadow-sm);
+  padding: calc(var(--space) * 3);
+}
+.card .value { font-size: 1.5em; font-weight: var(--heading-weight); }
+.card .label, .muted { color: var(--muted); font-size: 0.9em; }
+section.panel {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius-lg); box-shadow: var(--shadow-md);
+  padding: calc(var(--space) * 4); display: grid; gap: calc(var(--space) * 3);
+}
+.filters { display: flex; flex-wrap: wrap; gap: calc(var(--space) * 2); }
+.filters input[type="search"] { flex: 1 1 200px; }
+ul.routes { list-style: none; margin: 0; padding: 0; display: grid; gap: calc(var(--space) * 2); }
+li.route {
+  display: flex; flex-wrap: wrap; align-items: center; gap: calc(var(--space) * 3);
+  background: var(--surface-muted); border: 1px solid var(--border);
+  border-radius: var(--radius-md); padding: calc(var(--space) * 2) calc(var(--space) * 3);
+}
+.route .name { font-weight: var(--heading-weight); margin-inline-end: auto; }
+.tag { border: 1px solid var(--border); border-radius: 999px; padding: 0.05em 0.7em; font-size: 0.85em; background: var(--surface); }
+details { flex-basis: 100%; }
+summary { cursor: pointer; color: var(--accent); }
+dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: calc(var(--space) * 2); margin: calc(var(--space) * 2) 0 0; }
+dt { color: var(--muted); font-size: 0.85em; } dd { margin: 0; }
+table.contrast { border-collapse: collapse; font-size: 0.9em; }
+table.contrast th, table.contrast td { border: 1px solid var(--border); padding: 0.3em 0.7em; text-align: start; }
+.pass { color: var(--success); } .fail { color: var(--danger); }
+form.login { display: flex; flex-wrap: wrap; gap: calc(var(--space) * 2); align-items: center; }
+footer { color: var(--muted); font-size: 0.85em; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
+}
