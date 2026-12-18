@@ -347,6 +347,10 @@ grep -qF 'var(--surface,#fff)' ui/session.js && grep -qF 'var(--brand-primary,#1
 grep -qF 'referrerPolicy = "no-referrer"' ui/note.js \
   && grep -q 'حریم خصوصی عکس' ui/panel.js \
   && pass "ad image no-referrer + privacy warning" || fail "ad image privacy"
+grep -qF 'donate_link must be https://' rust/src/ads.rs \
+  && grep -qF 'gg-note-support-cta' ui/note.js \
+  && grep -qF 'note-donate-link' ui/panel.js \
+  && pass "donate support link https-only + sub output" || fail "donate support link"
 ! grep -q 'fonts.googleapis' site/index.html site/fa/index.html \
   && grep -q 'href="fonts.css"' site/index.html && grep -q 'href="../fonts.css"' site/fa/index.html \
   && grep -q 'Vazirmatn' site/fonts.css && grep -q -- '--green:#173F3B' site/index.html \
