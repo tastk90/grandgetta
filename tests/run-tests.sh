@@ -361,6 +361,11 @@ grep -q 'id="gg-mark"' site/index.html && grep -q 'id="gg-mark"' ui/preview.html
   && ! grep -q '<span class="mark">G</span>' ui/subscription.html \
   && ! grep -q '⚠' ui/subscription.html \
   && pass "exact brand SVG mark + shared icons site/panel/subscription" || fail "brand SVG system"
+grep -q 'Sitemap: https://grandgetta.xmx.lat/sitemap.xml' site/robots.txt \
+  && grep -q 'https://grandgetta.xmx.lat/fa/' site/sitemap.xml \
+  && grep -q 'hreflang="fa"' site/index.html && grep -q 'application/ld+json' site/index.html \
+  && grep -q 'id="compare"' site/index.html && grep -q 'پنل VPN سبک Rust' site/index.html \
+  && pass "site presentation + SEO robots/sitemap/hreflang/JSON-LD" || fail "site presentation/SEO"
 [ "$(wc -c < ui/preview.html)" -lt 20000 ] && [ "$(wc -c < ui/subscription.html)" -lt 20000 ] \
   && [ "$(wc -c < docs/index.html)" -lt 20000 ] \
   && pass "UI HTML pages are small" || fail "UI page size"
