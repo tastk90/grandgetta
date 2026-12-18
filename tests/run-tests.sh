@@ -352,6 +352,15 @@ grep -qF 'referrerPolicy = "no-referrer"' ui/ads.js \
   && grep -q 'Vazirmatn' site/fonts.css && grep -q -- '--green:#173F3B' site/index.html \
   && grep -q -- '--green:#D6E66A' site/index.html \
   && pass "site brand tokens + local Vazirmatn, no Google Fonts" || fail "site brand/font"
+# One exact-brand SVG system: filled cube/tunnel/C/lime-node mark and a
+# shared 24-unit icon sprite across site, panel and subscription.
+grep -q 'id="gg-mark"' site/index.html && grep -q 'id="gg-mark"' ui/preview.html \
+  && grep -q 'id="gg-mark"' ui/subscription.html && grep -q '#D6E66A' assets/logo.svg \
+  && grep -q '#173F3B' assets/logo-dark.svg && [ -s site/favicon.svg ] \
+  && grep -q 'href="favicon.svg"' site/index.html && grep -q 'href="../favicon.svg"' site/fa/index.html \
+  && ! grep -q '<span class="mark">G</span>' ui/subscription.html \
+  && ! grep -q '⚠' ui/subscription.html \
+  && pass "exact brand SVG mark + shared icons site/panel/subscription" || fail "brand SVG system"
 [ "$(wc -c < ui/preview.html)" -lt 20000 ] && [ "$(wc -c < ui/subscription.html)" -lt 20000 ] \
   && [ "$(wc -c < docs/index.html)" -lt 20000 ] \
   && pass "UI HTML pages are small" || fail "UI page size"
