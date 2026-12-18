@@ -1129,11 +1129,10 @@ impl Scan {
                 Some(b'\\') => out.push(b'\\'), Some(b'"') => out.push(b'"'),
                 Some(b'u') => {
                     let h = self.hex4()?; let mut cp = h as u32;
-                    if (0xd800..0xdc00).contains(&cp) {
-                        if self.next() == Some(b'\\') && self.next() == Some(b'u') {
-                            let lo = self.hex4()? as u32;
-                            cp = 0x10000 + ((cp-0xd800)<<10) + lo.saturating_sub(0xdc00);
-                        }
+                    if (0xd800..0xdc00).contains(&cp)
+                        && self.next() == Some(b'\\') && self.next() == Some(b'u') {
+                        let lo = self.hex4()? as u32;
+                        cp = 0x10000 + ((cp-0xd800)<<10) + lo.saturating_sub(0xdc00);
                     }
                     let mut buf = [0u8;4];
                     out.extend_from_slice(char::from_u32(cp).unwrap_or('\u{fffd}')
