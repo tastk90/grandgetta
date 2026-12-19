@@ -1,0 +1,16 @@
+# Grandgetta C BETA — cPanel / Apache
+Options -Indexes
+<IfModule mod_php.c>
+  php_flag display_errors Off
+  php_flag expose_php Off
+</IfModule>
+<IfModule mod_headers.c>
+  Header set X-Content-Type-Options nosniff
+  Header set Referrer-Policy no-referrer
+</IfModule>
+# Engine sessions: /engine/{session} -> engine.php/{session} (PATH_INFO)
+RewriteEngine On
+RewriteRule ^engine/(.*)$ engine.php/$1 [L,QSA]
+<FilesMatch "^(store\.json(\.tmp.*)?|login_gate\.json(\.lock)?|.*\.(lock|pkt|meta)(\.tmp.*)?|.*\.tmp[0-9a-f]+)$">
+  Require all denied
+</FilesMatch>
