@@ -353,6 +353,18 @@ grep -qF 'goal-detail-btn' ui/panel.js && grep -qF 'جزئیات دقیق' ui/pa
   && grep -qF '.goal-card span{display:none}' ui/panel-v27.css \
   && grep -qF '.goal-overlay{position:fixed;inset:0;z-index:80;display:grid;place-items:center;padding:18px;background:var(--bg)}' ui/panel-v27.css \
   && pass "goal cards bigger + exact detail + less mobile text, no glass" || fail "goal card size/detail/mobile"
+# Mature UI polish: 6th custom goal, every page reachable on mobile
+# (more sheet), hash routing + aria-current, logical RTL/LTR, token
+# dialog (not a fleeting toast), users search, charts inside dash.
+grep -qF 'custom:' ui/panel.js && grep -qF 'value="custom"' ui/preview.html \
+  && grep -qF 'more-sheet' ui/panel.js && grep -qF '.more-sheet' ui/panel-v27.css \
+  && grep -qF 'aria-current' ui/panel.js && grep -qF 'hashchange' ui/panel.js \
+  && grep -qF 'text-align:start' ui/panel-v27.css \
+  && grep -qF 'html[dir="ltr"] .switch' ui/panel-v27.css \
+  && grep -qF 'showToken' ui/panel.js && grep -qF 'id="user-search"' ui/preview.html \
+  && grep -qF 'getElementById("page-dash")' ui/panel.js \
+  && ! grep -qF 'u.total' ui/panel.js \
+  && pass "panel polish: custom goal, mobile more, hash, RTL/LTR, token dialog" || fail "panel polish"
 # UI-remaining review fixes: zero chart bar stays 0%, charts reuse the
 # already-loaded state (no /api/users refetch+sort every 30s), login
 # dialog follows theme tokens, ad images send no referrer, site uses

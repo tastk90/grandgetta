@@ -73,15 +73,59 @@ const PAGE_META = {
   rescue:   ["نجات اشتراک", "سرور پشتیبان با رضایت دوطرفه"],
   settings: ["تنظیمات", "ماژول‌ها و مشخصات سرور"],
 };
-function showPage(id) {
+function showPage(id, push) {
   if (!PAGE_META[id]) return;
   $$(".page").forEach((p) => p.classList.toggle("active", p.id === "page-" + id));
-  $$("#side-nav .nav-item, #bottom-nav button").forEach((b) =>
-    b.classList.toggle("active", b.dataset.page === id));
+  $$("#side-nav .nav-item, #bottom-nav button[data-page], .more-sheet button[data-page]").forEach((b) => {
+    const on = b.dataset.page === id;
+    b.classList.toggle("active", on);
+    if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+  });
+  const moreBtn = $("#more-btn");
+  if (moreBtn) moreBtn.classList.toggle("active", ["vpngate","proxy","ads","rescue"].includes(id));
   $("#top-title").textContent = PAGE_META[id][0];
   $("#top-crumb").textContent = PAGE_META[id][1];
+  document.title = "Grandgetta | " + PAGE_META[id][0];
+  if (push !== false && location.hash !== "#" + id)
+    history.pushState(null, "", "#" + id);
   window.scrollTo({ top: 0 });
 }
+window.addEventListener("hashchange", () => showPage(location.hash.slice(1), false));
+// Mobile: proxy/ads/rescue/vpngate live behind a "more" sheet so every
+// page stays reachable when the sidebar is hidden.
+(function moreSheet() {
+  const nav = $("#bottom-nav"); if (!nav) return;
+  const sheet = document.createElement("div");
+  sheet.className = "more-sheet"; sheet.id = "more-sheet"; sheet.hidden = true;
+  sheet.setAttribute("role", "menu");
+  sheet.innerHTML = [["vpngate","آی‌پی خانگی"],["proxy","پروکسی"],
+    ["ads","تبلیغات"],["rescue","نجات اشتراک"]].map(([id, label]) =>
+    '<button type="button" role="menuitem" data-page="' + id + '"' +
+    (id === "ads" ? " data-commercial" : "") + ">" + label + "</button>").join("");
+  document.body.append(sheet);
+  const btn = document.createElement("button");
+  btn.type = "button"; btn.id = "more-btn";
+  btn.setAttribute("aria-expanded", "false"); btn.setAttribute("aria-haspopup", "menu");
+  btn.innerHTML = '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.6" fill="currentColor" stroke="none"/></svg>بیشتر';
+  const settingsBtn = nav.querySelector('[data-page="settings"]');
+  nav.insertBefore(btn, settingsBtn);
+  const vg = nav.querySelector('[data-page="vpngate"]'); if (vg) vg.remove();
+  const close = () => { sheet.classList.remove("open"); sheet.hidden = true;
+    btn.setAttribute("aria-expanded", "false"); };
+  btn.addEventListener("click", () => {
+    const open = sheet.hidden;
+    sheet.hidden = !open; sheet.classList.toggle("open", open);
+    btn.setAttribute("aria-expanded", String(open));
+    if (open) sheet.querySelector("button:not([hidden])")?.focus();
+  });
+  sheet.addEventListener("click", (e) => { if (e.target.closest("[data-page]")) close(); });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !sheet.hidden) { close(); btn.focus(); }
+  });
+  document.addEventListener("click", (e) => {
+    if (!sheet.hidden && !e.target.closest("#more-sheet,#more-btn")) close();
+  });
+})();
 document.addEventListener("click", (e) => {
   const nav = e.target.closest("[data-page]");
   if (nav) { showPage(nav.dataset.page); return; }
@@ -92,6 +136,9 @@ document.addEventListener("click", (e) => {
 /* ================= theme & mode ================= */
 function applyTheme(t) {
   document.documentElement.dataset.theme = t;
+  const tb = $("#theme-btn");
+  if (tb) { tb.setAttribute("aria-pressed", String(t === "dark"));
+    tb.title = t === "dark" ? "تم روشن" : "تم تیره"; }
   try { localStorage.setItem("gg-theme", t); } catch (_) {}
 }
 (function initTheme() {
@@ -112,6 +159,7 @@ const GOALS = {
   seller:   { label: "فروشنده", preset: "full", scales: ["تا ۱۰۰ نفر", "تا ۵۰۰ نفر", "تا ۳۰۰۰ نفر"] },
   reseller: { label: "نماینده / ری‌سلر", preset: "full", scales: ["تا ۵۰۰ نفر", "تا ۱۰۰۰ نفر", "تا ۳۰۰۰ نفر"] },
   pro:      { label: "حرفه‌ای", preset: "full", scales: ["تا ۱۰۰ نفر", "تا ۱۰۰۰ نفر", "تا ۳۰۰۰ نفر"] },
+  custom:   { label: "سفارشی", preset: "full", scales: ["تا ۱۰ نفر", "تا ۵۰۰ نفر", "تا ۳۰۰۰ نفر"] },
 };
 function applyGoal(goal) {
   if (!GOALS[goal]) return;
@@ -133,11 +181,13 @@ function initGoal() {
   const overlay = document.createElement("div");
   overlay.className = "goal-overlay"; overlay.id = "goal-overlay";
   overlay.setAttribute("role", "dialog"); overlay.setAttribute("aria-modal", "true");
+  overlay.setAttribute("aria-labelledby", "goal-title");
   const GOAL_DESC = { personal: "فقط خودم استفاده می‌کنم؛ ساده و خلوت",
     team: "چند نفر ثابت؛ ساده، بدون بخش فروش",
     seller: "اشتراک می‌فروشم؛ اسپانسر و درآمد کامل",
     reseller: "چند سرور و کاربر زیاد؛ کامل",
-    pro: "همهٔ ماژول‌ها و تنظیمات فنی" };
+    pro: "همهٔ ماژول‌ها و تنظیمات فنی",
+    custom: "خودم هر ماژول را روشن و خاموش می‌کنم" };
   const goalDetail = (g) => {
     const full = GOALS[g].preset === "full";
     const items = [
@@ -152,7 +202,7 @@ function initGoal() {
       items.map((t) => "<li>" + esc(t) + "</li>").join("") + "</ul>";
   };
   overlay.innerHTML = '<div class="goal-box card"><div id="goal-step-goal">' +
-    "<h2>هدف تو از این پنل چیست؟</h2>" +
+    '<h2 id="goal-title">هدف تو از این پنل چیست؟</h2>' +
     '<p class="card-sub">همین یک سؤال؛ پنل خودش را با هدفت تنظیم می‌کند و بعداً از تنظیمات قابل تغییر است.</p>' +
     '<div class="goal-grid" id="goal-grid">' +
     Object.keys(GOALS).map((g) => '<div class="goal-card"><button class="goal-pick" data-goal="' + g + '"><b>' +
@@ -164,6 +214,15 @@ function initGoal() {
     '<div class="goal-grid" id="scale-grid"></div>' +
     '<button class="btn btn-ghost" id="scale-skip" type="button">رد کن؛ برو سراغ پنل</button></div></div>';
   document.body.append(overlay);
+  overlay.querySelector(".goal-pick")?.focus();
+  overlay.addEventListener("keydown", (e) => {
+    if (e.key !== "Tab") return;
+    const f = $$("button:not([hidden])", overlay).filter((b) => b.offsetParent !== null);
+    if (!f.length) return;
+    const first = f[0], last = f[f.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  });
   $("#goal-grid").addEventListener("click", (e) => {
     const detailBtn = e.target.closest(".goal-detail-btn");
     if (detailBtn) {
@@ -212,7 +271,7 @@ function renderRuntime() {
     return;
   }
   const root = state.runtime === "root";
-  if (label) label.innerHTML = "حالت اجرا: <b>" + (root ? "Root" : "بدون روت") + "</b> (خودکار)";
+  if (label) label.innerHTML = "<b>" + (root ? "Root" : "بدون روت") + "</b> · خودکار";
   if (chips) {
     const caps = sys.capabilities || {};
     chips.innerHTML = Object.keys(CAP_FA).map((k) =>
@@ -340,16 +399,21 @@ function renderDecisions() {
     ? items.slice(0, 8).map((d) =>
         '<div class="decision"><span class="dot ' + d.level + '"></span><div>' +
         esc(d.title) + "<small>" + esc(d.sub) + "</small></div></div>").join("")
-    : '<div class="empty">موردی نیازمند اقدام نیست. 🎉</div>';
+    : '<div class="empty">موردی نیازمند اقدام نیست.</div>';
 }
 
 /* ================= render: users ================= */
 function renderUsers() {
   const body = $("#users-body");
-  $("#users-empty").hidden = state.users.length > 0;
+  const q = ($("#user-search")?.value || "").trim().toLowerCase();
+  const shown = q ? state.users.filter((u) =>
+    String(userName(u)).toLowerCase().includes(q)) : state.users;
+  $("#users-empty").hidden = shown.length > 0;
+  $("#users-empty").textContent = state.users.length
+    ? "کاربری با این جست‌وجو پیدا نشد." : "هنوز کاربری ساخته نشده است.";
   $("#users-sub").textContent = state.users.length
-    ? faNum(state.users.length) + " کاربر ثبت شده است." : "فهرست خالی است.";
-  body.innerHTML = state.users.map((u) => {
+    ? faNum(shown.length) + " از " + faNum(state.users.length) + " کاربر" : "فهرست خالی است.";
+  body.innerHTML = shown.map((u) => {
     const used = userUsed(u), quota = userQuota(u);
     const pct = quota > 0 ? Math.min(100, Math.round(used / quota * 100)) : 0;
     const expired = userExpired(u), on = userOn(u);
@@ -370,6 +434,28 @@ function renderUsers() {
       "</div></td></tr>";
   }).join("");
 }
+$("#user-search")?.addEventListener("input", renderUsers);
+function showToken(token) {
+  let d = $("#token-dialog");
+  if (!d) {
+    d = document.createElement("dialog");
+    d.id = "token-dialog"; d.className = "token-dialog";
+    d.innerHTML = "<h3>کاربر ساخته شد</h3><p>این توکن فقط همین یک بار نشان داده می‌شود؛ همین حالا کپی و در جای امن نگهش دار.</p>" +
+      "<code></code><div class=\"row\"><button class=\"btn btn-primary\" type=\"button\">کپی توکن</button>" +
+      "<button class=\"btn btn-ghost\" type=\"button\">بستن</button></div>";
+    document.body.append(d);
+    const [copyBtn, closeBtn] = d.querySelectorAll("button");
+    copyBtn.addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText(d.querySelector("code").textContent);
+        copyBtn.textContent = "کپی شد"; }
+      catch { toast("کپی خودکار نشد؛ توکن را دستی کپی کن.", true); }
+    });
+    closeBtn.addEventListener("click", () => d.close());
+  }
+  d.querySelector("code").textContent = token;
+  d.querySelector("button").textContent = "کپی توکن";
+  if (typeof d.showModal === "function") d.showModal(); else d.setAttribute("open", "");
+}
 $("#create-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const btn = $("#create-btn");
@@ -380,7 +466,7 @@ $("#create-form").addEventListener("submit", async (e) => {
       volume_gb: Number($("#f-quota").value),
       days: Number($("#f-days").value),
     }});
-    toast(created && created.token ? "توکن (فقط همین یک بار): " + created.token : "کاربر ساخته شد.");
+    if (created && created.token) showToken(created.token); else toast("کاربر ساخته شد.");
     e.target.reset();
     $("#f-quota").value = 50; $("#f-days").value = 30;
     await loadUsers();
@@ -435,6 +521,11 @@ const SETTING_DEFS = [
 ];
 const SETTING_FA = {privacy:"حریم خصوصی",block_http:"بستن HTTP",dns_encrypted_only:"فقط DNS رمزنگاری‌شده",no_log:"بدون لاگ",ultra:"حالت Ultra",ultra_fail_closed:"Ultra بسته هنگام خطا",ultra_healthcheck:"بررسی سلامت Ultra",core:"هستهٔ موتور",smart:"انتخاب هوشمند",padding:"پدینگ ترافیک",sni_rotation:"چرخش SNI",fingerprint_random:"اثر انگشت تصادفی",leak_test:"تست نشت",integrity_hash:"هش یکپارچگی",kill_switch:"Kill Switch",per_user_cap:"سقف هر کاربر",rate_limit:"محدودیت نرخ",encrypted_backup:"بکاپ رمزنگاری‌شده",update_rollback:"بازگشت آپدیت",cdn_fronting:"فرانت CDN",clean_ip_scan:"اسکن آی‌پی تمیز",fragment:"فرگمنت",backup_failover:"خروجی پشتیبان",ip_rotation:"چرخش آی‌پی",proto_reality:"پروتکل Reality",proto_xhttp:"پروتکل XHTTP",proto_grpc:"پروتکل gRPC",proto_trojan:"پروتکل Trojan",proto_ss2022:"پروتکل Shadowsocks 2022",proto_hysteria2:"پروتکل Hysteria2",proto_wireguard:"پروتکل WireGuard",proto_tuic:"پروتکل TUIC",proto_mtproto:"پروتکل MTProto",proto_socks:"پروتکل SOCKS",proto_http_proxy:"پروکسی HTTP",proto_cdn:"پروتکل CDN",proto_warp:"خروجی WARP",proto_tor_exit:"خروجی Tor",proto_stealth:"پروتکل Stealth",ipv4_tunnel:"تونل IPv4",ipv6_tunnel:"تونل IPv6"};
 let draftSettings = {};
+function settingsDirty() {
+  const s = state.settings || {};
+  return Object.keys(draftSettings).some((k) => draftSettings[k] !== s[k]);
+}
+function paintSave() { const b = $("#save-settings"); if (b) b.disabled = !settingsDirty(); }
 function renderSettings() {
   const s = state.settings || {};
   draftSettings = { ...s };
@@ -447,6 +538,7 @@ function renderSettings() {
       esc(desc) + '</span></div><button class="switch" role="switch" aria-checked="' + on +
       '" data-setting="' + key + '" aria-label="' + esc(title) + '"></button></div>';
   }).join("");
+  paintSave();
 }
 $("#settings-rows").addEventListener("click", (e) => {
   const sw = e.target.closest("[data-setting]");
@@ -454,6 +546,7 @@ $("#settings-rows").addEventListener("click", (e) => {
   const next = sw.getAttribute("aria-checked") !== "true";
   sw.setAttribute("aria-checked", String(next));
   draftSettings[sw.dataset.setting] = next;
+  paintSave();
 });
 $("#save-settings").addEventListener("click", async () => {
   try {
@@ -498,9 +591,12 @@ function renderAll() {
   renderHero(); renderStats(); renderCharts(); renderDecisions();
   renderUsers(); renderRoutes(); renderSettings(); renderSpecs();
 }
+let loading = false;
 async function loadAll() {
+  if (loading) return;
+  loading = true;
   const btn = $("#refresh-btn");
-  btn.classList.add("spinning");
+  btn.classList.add("spinning"); btn.disabled = true; btn.setAttribute("aria-busy", "true");
   const jobs = [
     api("/api/health").then((v) => { state.health = v; }),
     api("/api/system").then((v) => { state.system = v; }),
@@ -509,7 +605,8 @@ async function loadAll() {
     loadSettings(),
   ];
   const results = await Promise.allSettled(jobs);
-  btn.classList.remove("spinning");
+  btn.classList.remove("spinning"); btn.disabled = false;
+  btn.removeAttribute("aria-busy"); loading = false;
   renderAll();
   const failed = results.filter((r) => r.status === "rejected");
   if (failed.length === results.length)
@@ -519,6 +616,7 @@ async function loadAll() {
 }
 $("#refresh-btn").addEventListener("click", loadAll);
 renderAll();
+if (PAGE_META[location.hash.slice(1)]) showPage(location.hash.slice(1), false);
 loadAll();
 
 // --- module sections (VPNGate / ads / proxy) into their v27 slots ---
@@ -544,13 +642,13 @@ function vpngateSection() {
   const title = element("h2", "آی‌پی خانگی رایگان (VPNGate)");
   const hint = element("p", "کشور را انتخاب کن و روشن کن؛ بقیه‌اش خودکار است: داوطلب پیدا می‌شود، وصل می‌شود و فقط وقتی آی‌پی خروجی واقعاً خانگی تأیید شد برچسب «خانگی» می‌گیرد. داوطلب ممکن است قطع شود؛ خودکار جایگزین می‌شود. ثابت نیست.");
   const select = document.createElement("select");
-  select.id = "vpngate-country";
+  select.id = "vpngate-country"; select.setAttribute("aria-label", "کشور خروجی VPNGate");
   [["JP","ژاپن"],["KR","کرهٔ جنوبی"],["CA","کانادا"],["US","آمریکا"],["DE","آلمان"],["GB","انگلیس"],["FR","فرانسه"],["NL","هلند"],["TH","تایلند"],["VN","ویتنام"]].forEach(([code, name]) => {
     const o = element("option", name); o.value = code; select.append(o);
   });
   const on = element("button", "فعال‌سازی خودکار با یک کلیک"); on.type = "button";
-  const off = element("button", "خاموش کن"); off.type = "button";
-  const status = element("p", "وضعیت: —"); status.id = "vpngate-status";
+  const off = element("button", "خاموش کن", "btn-ghost"); off.type = "button";
+  const status = element("p", "وضعیت: —"); status.id = "vpngate-status"; status.setAttribute("role", "status");
   const risks = element("p", "⚠️ ریسک امنیتی: داوطلب مقصد و متادیتای ترافیک و متن رمزنشده را می‌بیند و می‌تواند بدخواه باشد؛ برای کار حساس (بانک، حساب اصلی، رمز) استفاده نکن. توجه: مسیریابی کانفیگ‌های کاربران به این تونل و Kill Switch هنوز پیاده‌سازی و اثبات نشده‌اند؛ فعلاً فقط اتصال و تأیید خروجی انجام می‌شود، پس روی آن برای ترافیک حساس حساب نکن.");
   const star = element("p", "");
   const link = element("a", "⭐ اگر Grandgetta به کارت آمد، در GitHub استار بده");
@@ -778,19 +876,21 @@ function proxySection() {
   input.id = "proxy-input"; input.type = "password";
   input.placeholder = "socks5://user:pass@host:port";
   input.autocomplete = "off"; input.dir = "ltr";
+  input.setAttribute("aria-label", "آدرس پروکسی SOCKS5 یا HTTP");
   const country = document.createElement("input");
   country.id = "proxy-country"; country.placeholder = "کشور مورد انتظار (اختیاری، مثل JP)";
   country.maxLength = 2; country.dir = "ltr";
+  country.setAttribute("aria-label", "کشور مورد انتظار پروکسی");
   const adLabel = document.createElement("select");
   adLabel.id = "proxy-ad-label";
   [["تبلیغ", "برچسب تبلیغ: تبلیغ"], ["اسپانسر", "برچسب تبلیغ: اسپانسر"], ["", "بدون برچسب تبلیغ"]].forEach(([value, name]) => {
     const o = element("option", name); o.value = value; adLabel.append(o);
   });
   const on = element("button", "تست و فعال‌سازی خودکار"); on.type = "button";
-  const test = element("button", "تست دوباره"); test.type = "button";
-  const off = element("button", "خاموش کن"); off.type = "button";
-  const remove = element("button", "حذف پروکسی"); remove.type = "button";
-  const status = element("p", "وضعیت: —"); status.id = "proxy-status";
+  const test = element("button", "تست دوباره", "btn-ghost"); test.type = "button";
+  const off = element("button", "خاموش کن", "btn-ghost"); off.type = "button";
+  const remove = element("button", "حذف پروکسی", "btn-danger"); remove.type = "button";
+  const status = element("p", "وضعیت: —"); status.id = "proxy-status"; status.setAttribute("role", "status");
   const risks = element("p", "⚠️ ریسک امنیتی: صاحب پروکسی مقصد و متادیتای ترافیک و متن رمزنشده را می‌بیند؛ پروکسی رایگانِ غریبه‌ها می‌تواند شنود کند و برای بانک و حساب اصلی ممنوع است. پنل خودش از فهرست‌های رایگان پروکسی برنمی‌دارد؛ فقط پروکسی‌ای را که خودت چسبانده‌ای تست می‌کند. اگر تست شکست بخورد، خروجی خودکار خاموش می‌شود. مسیریابی کانفیگ‌های کاربران به این پروکسی هنوز اثبات نشده است. تبلیغ هم در اسم کانفیگ و اشتراک و پنل با برچسب انتخابی تو («تبلیغ» یا «اسپانسر») نشان داده می‌شود.");
   const star = element("p", "");
   const link = element("a", "⭐ اگر Grandgetta به کارت آمد، در GitHub استار بده");
@@ -827,7 +927,8 @@ function bridgeSection() {
   const title = element("h2", "خروجی‌های بالادستی (GrandBridge)");
   const hint = element("p", "هر منبع اتصال یک «خروجی استاندارد» می‌شود: Firefox VPN، Tor، WARP، SSH، VPNGate، WebRTC، HTTP یا SOCKS5. برای هر گروه کاربر خروجی جدا بگذار؛ انتخاب برای هر کاربر ثابت می‌ماند. محدودیت واقعی: Firefox فقط TCP و پورت‌های وب (۸۰/۴۴۳/۸۰۸۰/۸۴۴۳) است و UDP ندارد، Tor هم UDP ندارد؛ DNS فقط از بالادستی حل می‌شود و اگر خروجی سالم نباشد مسیر بسته می‌شود و مستقیم نمی‌رود. پیش‌فرض خاموش است و وقتی خاموش است هیچ رم و CPU اضافه‌ای مصرف نمی‌کند. مسیریابی کانفیگ‌های کاربران به این خروجی‌ها هنوز اثبات نشده است.");
   const mk = (label, input) => { const w = element("div", "", "field");
-    w.append(element("label", label), input); return w; };
+    const l = element("label", label); if (input.id) l.htmlFor = input.id;
+    w.append(l, input); return w; };
   const enabled = document.createElement("input"); enabled.type = "checkbox"; enabled.id = "bridge-enabled";
   const allowDirect = document.createElement("input"); allowDirect.type = "checkbox"; allowDirect.id = "bridge-allow-direct";
   const kind = document.createElement("select"); kind.id = "bridge-kind";
@@ -844,7 +945,7 @@ function bridgeSection() {
   const port = num("bridge-port", 1080);
   const group = num("bridge-group", 0);
   const quota = num("bridge-quota", 50000);
-  const status = element("p", "وضعیت: —"); status.id = "bridge-status";
+  const status = element("p", "وضعیت: —"); status.id = "bridge-status"; status.setAttribute("role", "status");
   const btn = (text, fn) => { const b = element("button", text, "btn"); b.type = "button";
     b.addEventListener("click", () => fn().then(show, poll)); return b; };
   const save = btn("ذخیرهٔ ماژول", () => vpngatePost("/api/bridge/admin", {
@@ -890,18 +991,18 @@ function chartsSection() {
   const bars = element("div", ""); bars.id = "chart-bars";
   const note = element("p", "نمودار از مصرف واقعی کاربران و کانفیگ‌های زنده کشیده می‌شود؛ دادهٔ ساختگی نیست. آی‌پی خانگی VPNGate و پروکسی خروجی در بخش‌های پایین همین پنل با یک کلیک فعال می‌شوند.");
   box.append(stats, bars, note);
-  dashboard.append(box);
+  (document.getElementById("page-dash") || dashboard).append(box);
   const bar = (label, value, max, suffix) => {
-    const row = element("div", "");
-    row.style.cssText = "display:grid;grid-template-columns:110px 1fr 90px;gap:10px;align-items:center;margin:6px 0;font-size:13px";
-    const track = element("div", "");
-    track.dir="ltr"; track.style.cssText = "background:var(--line,#dde5dc);border-radius:99px;height:12px;overflow:hidden";
-    const fill = element("div", "");
-    fill.style.cssText = "height:100%;border-radius:99px;background:#173F3B;width:" +
+    const row = element("div", "", "bar-row");
+    const track = element("span", "", "bar-track");
+    const fill = element("span", "", "bar-fill");
+    fill.style.display = "block";
+    fill.style.width =
       (value > 0 && max > 0 ? Math.max(2, Math.min(100, value / max * 100)) : 0) + "%";
     track.append(fill);
-    row.append(element("span", label), track,
-      element("span", number.format(value) + suffix));
+    const name = element("span", label, "bar-name"); name.title = label;
+    row.append(name, track,
+      element("span", number.format(value) + suffix, "bar-val num"));
     return row;
   };
   // Reuse the users/configs loadAll() already fetched: no extra
@@ -912,7 +1013,7 @@ function chartsSection() {
       const users = state.users || [], configs = state.configs || [];
       const usedGb = users.reduce((a, x) => a + (x.used_bytes || 0), 0) / 1073741824;
       const countries = new Set(configs.map((x) => x.country)).size;
-      stats.textContent = `کاربران: ${number.format(u.total ?? users.length)} · مصرف کل: ${number.format(usedGb)} GB · کانفیگ: ${number.format(configs.length)} · کشور: ${number.format(countries)}`;
+      stats.textContent = `کاربران: ${number.format(users.length)} · مصرف کل: ${number.format(usedGb)} GB · کانفیگ: ${number.format(configs.length)} · کشور: ${number.format(countries)}`;
       bars.replaceChildren();
       const top = topUsers(users, 8, (x) => x.used_bytes || 0);
       const max = Math.max(0, ...top.map((x) => (x.used_bytes || 0) / 1073741824));
@@ -947,7 +1048,8 @@ function rescueSection() {
   const title = element("h2", "نجات اشتراک (GrandRescue)");
   const hint = element("p", "پیش‌فرض خاموش. هر دو مدیر باید روشن کنند و با کد دعوت یک‌بارمصرف جفت شوند. سرور اصلی فقط هش توکن و حجم/انقضا را می‌فرستد (نه توکن خام، نه کلید کانفیگ)؛ پشتیبان کانفیگ خودش را می‌دهد و سقف کاربر/حجم/روز را مدیر پشتیبان تعیین می‌کند. هرکدام هر لحظه می‌توانند لغو کنند.");
   const mk = (label, input) => { const w = element("div", "", "field");
-    w.append(element("label", label), input); return w; };
+    const l = element("label", label); if (input.id) l.htmlFor = input.id;
+    w.append(l, input); return w; };
   const enabled = document.createElement("input"); enabled.type = "checkbox"; enabled.id = "rescue-enabled";
   const role = document.createElement("select"); role.id = "rescue-role";
   [["backup", "پشتیبان (نجات می‌دهد)"], ["primary", "اصلی (نجات داده می‌شود)"]].forEach(([v, n]) => {
@@ -965,8 +1067,9 @@ function rescueSection() {
   const threshold = num("rescue-threshold", 3);
   const inviteCode = document.createElement("input"); inviteCode.id = "rescue-invite-code";
   inviteCode.placeholder = "کد دعوت مدیر مقابل"; inviteCode.dir = "ltr";
-  const status = element("p", "وضعیت: —"); status.id = "rescue-status";
-  const btn = (label, fn) => { const b = element("button", label, "btn"); b.type = "button";
+  const status = element("p", "وضعیت: —"); status.id = "rescue-status"; status.setAttribute("role", "status");
+  const btn = (label, fn, cls) => { const b = element("button", label, "btn" + (cls ? " " + cls : ""));
+    b.type = "button";
     b.addEventListener("click", () => fn().then(show, poll)); return b; };
   const save = btn("ذخیره", () => vpngatePost("/api/rescue/admin", {
     enabled: enabled.checked, role: role.value,
@@ -983,11 +1086,11 @@ function rescueSection() {
   const accept = btn("قبول دعوت و جفت‌شدن", () => vpngatePost("/api/rescue/accept", {
     peer_url: peerUrl.value.trim(), invite_code: inviteCode.value.trim(),
   }));
-  const sync = btn("ارسال اسنپ‌شات الان", () => vpngatePost("/api/rescue/sync-now", {}));
-  const check = btn("بررسی سلامت سرور اصلی", () => vpngatePost("/api/rescue/check-now", {}));
-  const drill = btn("تمرین: شبیه‌سازی سقوط", () => vpngatePost("/api/rescue/simulate", { down: true }));
-  const drillOff = btn("پایان تمرین", () => vpngatePost("/api/rescue/simulate", { down: false }));
-  const revoke = btn("لغو کامل (فوری)", () => vpngatePost("/api/rescue/revoke", {}));
+  const sync = btn("ارسال اسنپ‌شات الان", () => vpngatePost("/api/rescue/sync-now", {}), "btn-ghost");
+  const check = btn("بررسی سلامت سرور اصلی", () => vpngatePost("/api/rescue/check-now", {}), "btn-ghost");
+  const drill = btn("تمرین: شبیه‌سازی سقوط", () => vpngatePost("/api/rescue/simulate", { down: true }), "btn-ghost");
+  const drillOff = btn("پایان تمرین", () => vpngatePost("/api/rescue/simulate", { down: false }), "btn-ghost");
+  const revoke = btn("لغو کامل (فوری)", () => vpngatePost("/api/rescue/revoke", {}), "btn-danger");
   const show = (st) => {
     if (!st || typeof st !== "object" || !("enabled" in st)) { poll(); return; }
     enabled.checked = !!st.enabled; role.value = st.role || "backup";
