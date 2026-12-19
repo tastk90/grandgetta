@@ -21,12 +21,12 @@
 
 **Fully free for everyone** — personal and commercial use alike, no paid tier, no per-server fee, no user cap from us. Please keep the Gak credit / “Powered by Grandgetta”.
 
-Grandgetta is a smart, lightweight, AI-friendly (rule-based, not autonomous) management layer for proxy/VPN servers — built for weak and no-root servers first. Today it runs its own Rust core panel; the long-term goal is managing other panels (3x-ui, Marzban, Hiddify) from one place instead of only competing as another panel (see ROADMAP.md — that part is future, not current). It is fully free forever, including commercial use: no paid tier, no per-server fee, no user cap with its own Rust core. The standalone Rust panel includes a Persian subscription page and server dashboard. The optional root installer can set up the GPL-3.0 3x-ui core underneath; see [LICENSE.md](LICENSE.md). Current stable version: **v1.0.9.5** (see [CHANGELOG.md](CHANGELOG.md) and [Releases](https://github.com/tastk90/grandgetta/releases)).
+Grandgetta is a smart, lightweight Rust VPN panel built for weak and no-root servers, personal use, teams, sellers and resellers. It asks your goal on first launch and shapes itself to exactly what you need — simple for personal use, complete for selling. Fully free forever, including commercial use: no paid tier, no per-server fee, no revenue cut and no user cap from us. The standalone Rust panel includes a Persian subscription page and server dashboard. The optional root installer can set up the GPL-3.0 3x-ui core underneath; see [LICENSE.md](LICENSE.md). Current stable version: **v1.0.9.5** (see [CHANGELOG.md](CHANGELOG.md) and [Releases](https://github.com/tastk90/grandgetta/releases)).
 
 ## Highlights
 
 - **Smart intake**: budget, country/carrier, users/volume, root access, RAM/CPU, clean IP, domain, personal vs selling, risk → automatic profile (economic / balanced / antifilter / selling / privacy) with estimated monthly cost and budget-cap warnings.
-- **Privacy profile**: encrypted inbounds only (Reality/TLS, Shadowsocks 2022, Hysteria2, WireGuard), plain-HTTP egress blocked, encrypted DNS only (DoH/DoT, plain 53 blocked), no-log by default (aggregate stats only, RAM logs + rotation; a root owner can re-enable logging), signed config hash so tampering is visible, optional ultra multi-layer mode (Tor / two-server). Honest limits in [docs/en/privacy.md](docs/en/privacy.md).
+- **Privacy profile**: encrypted inbounds only (Reality/TLS, Shadowsocks 2022, Hysteria2, WireGuard), plain-HTTP egress blocked, encrypted DNS only (DoH/DoT, plain 53 blocked), no-log by default (aggregate stats only, RAM logs + rotation; a root owner can re-enable logging), signed config hash so tampering is visible, optional ultra multi-layer mode (Tor / two-server). Details in [docs/en/privacy.md](docs/en/privacy.md).
 - **Core selection**: sing-box lightweight default for nano/no-root servers (ports >1024), Xray only for the hardest anti-filter profile (XHTTP/Reality); auto-selected by server power.
 - **Protocols**: Reality, XHTTP, gRPC, Trojan, Shadowsocks 2022, Hysteria2, WireGuard, TUIC v5 (client export), MTProto, SOCKS5+HTTP proxy, encrypted DNS.
 - **Safe apply**: modular idempotent probe → plan → apply → verify → rollback, dry-run by default, snapshot before apply, auto-rollback on verify failure, irreversible steps need explicit confirmation, secrets never in plans/logs.
@@ -46,7 +46,7 @@ bash install.sh             # apply
 
 Full configuration reference: [docs/CONFIGURATION.md](docs/CONFIGURATION.md) · FAQ (fa): [docs/en/troubleshooting.md](docs/en/troubleshooting.md) · Risks & solutions: [docs/en/troubleshooting.md](docs/en/troubleshooting.md)
 
-## Honest notes
+## Good to know
 
 - A single-server root owner can see user IP, destination IP/domain, and traffic time/volume; HTTPS content stays unreadable. Plain HTTP is readable/tamperable and cannot be auto-encrypted to the origin — the Privacy profile blocks it.
 - During a national-internet cutoff, no config works without an in-country relay; we never fake configs.
@@ -64,7 +64,7 @@ and HTTPS content stays unreadable — a root owner can still re-enable
 logging, which the config hash/signature is there to expose) → Tor or a second, differently-owned server →
 destination. DNS follows the same chain. Health check + auto-failover
 between layer-2 options; fail-closed by default (layer 2 down = blocked,
-never a silent direct leak). Honest cost: slower. Per-user switch too.
+never a silent direct leak). Trade-off: slower. Per-user switch too.
 Every feature is individually toggleable (privacy, HTTP block, encrypted
 DNS, no-log, ultra, core auto/sing-box/xray, each protocol, padding, SNI
 rotation, random fingerprint, leak self-test, integrity hash, panic
