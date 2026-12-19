@@ -10,7 +10,7 @@
 اتصال و پروتکل http2 اجرا می‌شود تا رم و CPU کمی بگیرد و روی کانتینر
 خطای Bus error و محدودیت بافر UDP ندهد.
 
-## ۱. ساخت تانل در Cloudflare
+## ۱. ساخت تانل در Cloudflare (فقط توکن)
 
 در پنل Cloudflare برو به:
 
@@ -21,40 +21,40 @@ Networking → Tunnels → Create a tunnel → Debian (64-bit)
 فقط توکن تانل (رشتهٔ طولانی `eyJ...`) را کپی کن. دستور
 `service install` را اجرا نکن؛ systemd نداری.
 
-توکن را روی سرور، در فایلی با دسترسی فقط خودت بگذار:
+## ۲. نصب با یک دستور
+
+روی سرور، در ترمینال SSH همین یک دستور را بزن:
 
 ```bash
-mkdir -p ~/.gak-panel/etc
-printf '%s' 'YOUR_TUNNEL_TOKEN' > ~/.gak-panel/etc/cf-tunnel-token
-chmod 600 ~/.gak-panel/etc/cf-tunnel-token
+curl -fsSL https://raw.githubusercontent.com/tastk90/grandgetta/main/scripts/cloudflare-tunnel.sh | bash -s -- install
 ```
 
-توکن هیچ‌وقت چاپ نمی‌شود، در لاگ نمی‌آید و در خط فرمان هم نیست؛ اسکریپت
-اگر فایل توکن برای بقیه خوانا باشد، اصلاً اجراش نمی‌کند.
+خودش به‌ترتیب:
 
-## ۲. اجرا
+1. توکن را مخفی می‌پرسد (روی صفحه دیده نمی‌شود) و در
+   `~/.gak-panel/etc/cf-tunnel-token` با دسترسی `600` ذخیره می‌کند؛
+   توکن هیچ‌وقت چاپ نمی‌شود، در لاگ نمی‌آید و در خط فرمان هم نیست.
+2. هاست پنل و هاست کانفیگ را می‌پرسد (مثل `panel.yourdomain.com` و
+   `sub.yourdomain.com`؛ می‌توانی خالی رد کنی).
+3. `cloudflared` را فقط همین یک بار دانلود می‌کند (سبک، فقط هنگام
+   نیاز) و با یک اتصال http2 اجراش می‌کند.
+4. دو مسیری را که باید در Cloudflare بسازی چاپ می‌کند و وضعیت
+   پورت‌های محلی را چک می‌کند.
+
+مدیریت بعدی و بعد از ری‌استارت سرور، بدون دانلود دوباره:
 
 ```bash
-bash scripts/cloudflare-tunnel.sh start
-bash scripts/cloudflare-tunnel.sh status
-bash scripts/cloudflare-tunnel.sh check
+bash ~/.gak-panel/bin/cloudflare-tunnel.sh status
+bash ~/.gak-panel/bin/cloudflare-tunnel.sh restart
+bash ~/.gak-panel/bin/cloudflare-tunnel.sh stop
+bash ~/.gak-panel/bin/cloudflare-tunnel.sh check
 ```
 
-`check` می‌گوید پنل و پورت XHTTP روی localhost باز هستند یا نه.
-توقف: `bash scripts/cloudflare-tunnel.sh stop`
+## ۳. اتصال دامنه‌ها در Cloudflare
 
-اگر سرور ری‌استارت شد، همین `start` را دوباره بزن؛ دانلود دوباره‌ای
-در کار نیست.
-
-## ۳. اتصال دامنه‌ها
-
-```bash
-GG_PANEL_HOST=panel.yourdomain.com GG_SUB_HOST=sub.yourdomain.com \
-  bash scripts/cloudflare-tunnel.sh routes
-```
-
-خروجی دقیقاً دو مسیری را می‌گوید که در Cloudflare داخل تانل، در
-`Routes → Add route → Published application` باید بسازی:
+داخل تانل در Cloudflare، در
+`Routes → Add route → Published application` دقیقاً این دو مسیر را بساز
+(همان‌هایی که دستور نصب چاپ کرد):
 
 ```text
 panel.yourdomain.com → http://127.0.0.1:8787
@@ -89,7 +89,7 @@ Flow:      خالی
 
 ```bash
 GG_SUB_HOST=sub.yourdomain.com GG_XHTTP_PATH=/my-custom-path \
-  bash scripts/cloudflare-tunnel.sh link 'vless://...'
+  bash ~/.gak-panel/bin/cloudflare-tunnel.sh link 'vless://...'
 ```
 
 خروجی این شکلی است:

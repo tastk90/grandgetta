@@ -10,7 +10,7 @@ Lightweight and on-demand: nothing is downloaded until you run `start`.
 http2 connection so it uses little RAM/CPU and avoids Bus errors and
 UDP buffer limits in restricted containers.
 
-## 1. Create the tunnel in Cloudflare
+## 1. Create the tunnel in Cloudflare (token only)
 
 In the Cloudflare dashboard go to:
 
@@ -21,41 +21,40 @@ Networking → Tunnels → Create a tunnel → Debian (64-bit)
 Copy only the tunnel token (the long `eyJ...` string). Do not run the
 `service install` command; you have no systemd.
 
-Put the token on the server in a file only you can read:
+## 2. Install with one command
+
+On the server, in the SSH terminal, run this one command:
 
 ```bash
-mkdir -p ~/.gak-panel/etc
-printf '%s' 'YOUR_TUNNEL_TOKEN' > ~/.gak-panel/etc/cf-tunnel-token
-chmod 600 ~/.gak-panel/etc/cf-tunnel-token
+curl -fsSL https://raw.githubusercontent.com/tastk90/grandgetta/main/scripts/cloudflare-tunnel.sh | bash -s -- install
 ```
 
-The token is never printed, never logged, and never on the command
-line; the script refuses to run if the token file is readable by
-others.
+It then, in order:
 
-## 2. Run it
+1. Asks for the token with hidden input and saves it to
+   `~/.gak-panel/etc/cf-tunnel-token` with `600` permissions; the
+   token is never printed, never logged, and never on the command line.
+2. Asks for the panel and config hostnames (e.g.
+   `panel.yourdomain.com` and `sub.yourdomain.com`; Enter skips).
+3. Downloads `cloudflared` once, only now (lightweight, on demand),
+   and runs it with a single http2 connection.
+4. Prints the two routes to create in Cloudflare and checks the local
+   ports.
+
+Manage it later, and after a server restart, with no re-download:
 
 ```bash
-bash scripts/cloudflare-tunnel.sh start
-bash scripts/cloudflare-tunnel.sh status
-bash scripts/cloudflare-tunnel.sh check
+bash ~/.gak-panel/bin/cloudflare-tunnel.sh status
+bash ~/.gak-panel/bin/cloudflare-tunnel.sh restart
+bash ~/.gak-panel/bin/cloudflare-tunnel.sh stop
+bash ~/.gak-panel/bin/cloudflare-tunnel.sh check
 ```
 
-`check` tells you whether the panel and XHTTP ports are open on
-localhost. Stop with `bash scripts/cloudflare-tunnel.sh stop`.
+## 3. Connect your domains in Cloudflare
 
-If the server restarts, run the same `start` again; nothing is
-downloaded a second time.
-
-## 3. Connect your domains
-
-```bash
-GG_PANEL_HOST=panel.yourdomain.com GG_SUB_HOST=sub.yourdomain.com \
-  bash scripts/cloudflare-tunnel.sh routes
-```
-
-It prints the exact two routes to create in Cloudflare, inside the
-tunnel under `Routes → Add route → Published application`:
+Inside the tunnel in Cloudflare, under
+`Routes → Add route → Published application`, create exactly these two
+routes (the ones the install command printed):
 
 ```text
 panel.yourdomain.com → http://127.0.0.1:8787
@@ -88,7 +87,7 @@ The panel's raw link uses the internal port with no TLS. Convert it:
 
 ```bash
 GG_SUB_HOST=sub.yourdomain.com GG_XHTTP_PATH=/my-custom-path \
-  bash scripts/cloudflare-tunnel.sh link 'vless://...'
+  bash ~/.gak-panel/bin/cloudflare-tunnel.sh link 'vless://...'
 ```
 
 Output looks like:

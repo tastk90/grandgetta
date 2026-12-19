@@ -15,9 +15,12 @@
 #     passed to cloudflared via its TUNNEL_TOKEN env var only — never on
 #     the command line (visible in `ps`), never printed, never logged.
 #
+# One-command install (asks for the token with hidden input, saves it
+# 0600, downloads cloudflared once, starts the tunnel, prints routes):
+#   curl -fsSL https://raw.githubusercontent.com/tastk90/grandgetta/main/scripts/cloudflare-tunnel.sh | bash -s -- install
+#
 # Usage:
-#   GG_CF_TOKEN_FILE=~/.gak-panel/etc/cf-tunnel-token \
-#     bash scripts/cloudflare-tunnel.sh start|stop|status|restart
+#   bash scripts/cloudflare-tunnel.sh install|start|stop|status|restart
 #   GG_PANEL_HOST=panel.example.com GG_SUB_HOST=sub.example.com \
 #     bash scripts/cloudflare-tunnel.sh routes
 #   GG_SUB_HOST=sub.example.com GG_XHTTP_PATH=/my-path \
@@ -109,6 +112,69 @@ cmd_start() {
   echo "config route: https://${GG_SUB_HOST:-sub.yourdomain.com} -> http://127.0.0.1:$XHTTP_PORT"
 }
 
+
+# --- one-command install -------------------------------------------------
+# Prompt on the terminal even when the script itself arrives via a pipe
+# (curl | bash): stdin is the script, so answers must come from /dev/tty.
+prompt() { # prompt <var> <label> [hidden]
+  local __var="$1" __label="$2" __hidden="${3:-}" __val=""
+  [ -r /dev/tty ] || return 1
+  if [ "$__hidden" = hidden ]; then
+    read -r -s -p "$__label" __val < /dev/tty || return 1
+    echo > /dev/tty
+  else
+    read -r -p "$__label" __val < /dev/tty || return 1
+  fi
+  printf -v "$__var" '%s' "$__val"
+}
+
+save_self() {
+  # Keep a copy for later stop/status/restart. Copying the local file is
+  # free; when piped from curl, fetch this one small script (~10 KB).
+  local dest="$BIN_DIR/cloudflare-tunnel.sh"
+  mkdir -p "$BIN_DIR"
+  if [ -f "$0" ] && [ "$0" != "$dest" ]; then
+    cp "$0" "$dest" 2>/dev/null && chmod +x "$dest" && return 0
+  fi
+  [ -x "$dest" ] && return 0
+  local url="${GG_CF_SCRIPT_URL:-https://raw.githubusercontent.com/tastk90/grandgetta/main/scripts/cloudflare-tunnel.sh}"
+  local tmp="$dest.tmp.$$"
+  if command -v curl >/dev/null 2>&1; then curl -fsSL -o "$tmp" "$url" 2>/dev/null || { rm -f "$tmp"; return 1; }
+  elif command -v wget >/dev/null 2>&1; then wget -q -O "$tmp" "$url" 2>/dev/null || { rm -f "$tmp"; return 1; }
+  else return 1; fi
+  head -n 1 "$tmp" 2>/dev/null | grep -q bash || { rm -f "$tmp"; return 1; }
+  chmod +x "$tmp" && mv "$tmp" "$dest"
+}
+
+cmd_install() {
+  echo "Grandgetta Cloudflare Tunnel — one-command install"
+  local token="${GG_CF_TUNNEL_TOKEN:-}"
+  if [ -z "$token" ] && [ -f "$TOKEN_FILE" ]; then
+    token="$(read_token 2>/dev/null || true)"
+    [ -n "$token" ] && echo "using the saved tunnel token ($TOKEN_FILE)"
+  fi
+  if [ -z "$token" ]; then
+    prompt token "Paste the Cloudflare tunnel token (hidden): " hidden       || die "no terminal to ask for the token; set GG_CF_TUNNEL_TOKEN or put it in $TOKEN_FILE (chmod 600)"
+  fi
+  token="$(printf '%s' "$token" | tr -d ' \t\r\n')"
+  [ -n "$token" ] || die "empty tunnel token"
+  if [ -z "${GG_PANEL_HOST:-}" ]; then prompt GG_PANEL_HOST "Panel hostname (e.g. panel.yourdomain.com, Enter to skip): " || true; fi
+  if [ -z "${GG_SUB_HOST:-}" ]; then prompt GG_SUB_HOST "Config hostname (e.g. sub.yourdomain.com, Enter to skip): " || true; fi
+  export GG_PANEL_HOST="${GG_PANEL_HOST:-}" GG_SUB_HOST="${GG_SUB_HOST:-}"
+  # Save the token 0600 in a 0700 dir; never printed, never in argv.
+  ( umask 077; mkdir -p "$(dirname "$TOKEN_FILE")"; printf '%s' "$token" > "$TOKEN_FILE" )
+  chmod 700 "$(dirname "$TOKEN_FILE")" 2>/dev/null || true
+  chmod 600 "$TOKEN_FILE"
+  GG_CF_TUNNEL_TOKEN="$token" cmd_start
+  save_self || echo "note: could not save a local copy of this script; re-run the one command to manage it"
+  echo
+  cmd_routes
+  echo
+  echo "Manage later:  bash $BIN_DIR/cloudflare-tunnel.sh status|stop|restart|check"
+  echo "After a server restart, run that same restart command; nothing re-downloads."
+  cmd_check || true
+}
+
 cmd_stop() {
   if alive; then
     local pid; pid="$(cat "$PIDF")"
@@ -175,6 +241,7 @@ cmd_check() {
 }
 
 case "${1:-status}" in
+  install) cmd_install ;;
   start) cmd_start ;;
   stop) cmd_stop ;;
   restart) cmd_stop; cmd_start ;;
@@ -182,5 +249,5 @@ case "${1:-status}" in
   routes) cmd_routes ;;
   link) shift; cmd_link "${1:-}" ;;
   check) cmd_check ;;
-  *) echo "usage: $0 start|stop|status|restart|routes|link|check" >&2; exit 2 ;;
+  *) echo "usage: $0 install|start|stop|status|restart|routes|link|check" >&2; exit 2 ;;
 esac

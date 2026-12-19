@@ -78,5 +78,30 @@ check "stop works" 'bash "$SCRIPT" status | grep -q "^stopped"'
 if bash "$SCRIPT" check > "$TMP/check.txt" 2>&1; then bad "check must fail when ports closed"; else ok "check fails when ports closed"; fi
 check "check names the closed ports" 'grep -q "CLOSED" "$TMP/check.txt"'
 
+
+# 6) one-command install: env token + hosts, mock cloudflared, no download.
+export GAK_HOME="$TMP/gak2"; mkdir -p "$GAK_HOME"
+: > "$MOCK_LOG"
+GG_CF_TUNNEL_TOKEN='eyJinstall-secret' GG_PANEL_HOST=panel.example.com \
+GG_SUB_HOST=sub.example.com GG_CLOUDFLARED_BIN="$TMP/gak/bin/cloudflared" \
+  bash "$SCRIPT" install > "$TMP/install.txt" 2>&1 || true
+check "install saves token file chmod 600" \
+  '[ "$(stat -c %a "$GAK_HOME/etc/cf-tunnel-token")" = 600 ]'
+check "install does not print the token" '! grep -q "eyJinstall" "$TMP/install.txt"'
+check "install prints both routes" \
+  'grep -q "panel.example.com.*127.0.0.1:8787" "$TMP/install.txt" && grep -q "sub.example.com.*127.0.0.1:8080" "$TMP/install.txt"'
+check "install saves a local script copy" '[ -x "$GAK_HOME/bin/cloudflare-tunnel.sh" ]'
+check "install downloaded nothing (binary already present)" '[ ! -s "$MOCK_LOG" ]'
+check "install left tunnel running" \
+  'GG_CLOUDFLARED_BIN="$TMP/gak/bin/cloudflared" bash "$SCRIPT" status | grep -q "^running"'
+bash "$SCRIPT" stop >/dev/null 2>&1 || true
+# Re-running install reuses the saved token and still downloads nothing.
+GG_PANEL_HOST=panel.example.com GG_SUB_HOST=sub.example.com \
+GG_CLOUDFLARED_BIN="$TMP/gak/bin/cloudflared" \
+  bash "$SCRIPT" install > "$TMP/install2.txt" 2>&1 || true
+check "re-install reuses saved token, no download" \
+  'grep -q "saved tunnel token" "$TMP/install2.txt" && [ ! -s "$MOCK_LOG" ]'
+bash "$SCRIPT" stop >/dev/null 2>&1 || true
+
 echo "cloudflare-tunnel: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]
