@@ -19,13 +19,13 @@
  *   TCP DNS or DoH inside the tunnel.
  * - No REALITY, no raw WebSocket, no Kill Switch / DNS-leak control:
  *   PHP on shared hosting has no client socket and no system routing.
- * - Each live session holds one PHP worker for its whole life and the
- *   host may kill it at max_execution_time; the session then ends and
- *   the client must reconnect. Worker count = hard concurrency cap.
- *   Uplink POSTs need a SECOND free worker while the downlink GET is
- *   held, so the host PHP pool must exceed the live session count
- *   (plan on ~2 workers per concurrent session); a pool of 1 can
- *   never carry a session, and an exhausted pool stalls new packets.
+ * - Each concurrent session needs ~2 PHP workers: one holds the
+ *   downlink GET for its whole life (the host may kill it at
+ *   max_execution_time; the session then ends and the client must
+ *   reconnect) and uplink POSTs need a SECOND free worker while the
+ *   downlink is held. So the host PHP pool must be ~2x the live
+ *   session count; a pool of 1 can never carry a session, and an
+ *   exhausted pool stalls new packets.
  * - PATH_INFO must reach PHP (engine.php/{session}); some hosts strip
  *   it. The panel probe reports what this host actually gives us.
  * - Traffic really passes through this host and its IP is the exit.
@@ -33,15 +33,25 @@
  *   the account. Engine is OFF by default for exactly that reason.
  */
 declare(strict_types=1);
+ini_set('display_errors', '0');
+ini_set('display_startup_errors', '0');
 
 const GG_ENGINE_VERSION = '0.2.2-beta';
 const GG_DATA_DIR = __DIR__ . '/data';
 const GG_STORE = GG_DATA_DIR . '/store.json';
 const GG_LOCK = GG_DATA_DIR . '/store.lock';
 const GG_ENGINE_DIR = GG_DATA_DIR . '/engine';
-const GG_MAX_PACKET = 4194304;      // 4 MB per uplink packet
+const GG_MAX_PACKET = 4194304;      // 4 MB per uplink packet (authenticated)
 const GG_MAX_SEQ = 200000;
 const GG_MAX_FILES = 4000;          // anti disk-fill
+/* Pre-auth abuse caps: until the downlink has parsed a valid user header
+ * (meta gains a 'user'), an uplink packet is capped at 1 MiB (Xray's
+ * default packet-up post size is ~1 MB, so real first packets fit) and
+ * the packets queued for one session at 4 MiB total. Unauthenticated
+ * session files also expire fast (60 s) instead of the 900 s sweep. */
+const GG_PREAUTH_MAX_PACKET = 1048576;
+const GG_PREAUTH_MAX_TOTAL = 4194304;
+const GG_PREAUTH_TTL = 60;
 
 /* ---------- store (read-mostly; same file as index.php) ---------- */
 function gg_engine_store(): array {
@@ -135,12 +145,44 @@ function gg_engine_segments(): array {
     }
     return array_values(array_filter(explode('/', trim($path, '/')), 'strlen'));
 }
+function gg_engine_meta_user(string $metaFile): bool {
+    $meta = json_decode((string)@file_get_contents($metaFile), true);
+    return is_array($meta) && !empty($meta['user']);
+}
 function gg_engine_cleanup_old(): void {
-    $files = @glob(GG_ENGINE_DIR . '/*') ?: [];
-    $cut = time() - 900;
-    foreach ($files as $f) {
-        if (@filemtime($f) < $cut) { @unlink($f); }
+    $now = time();
+    foreach ((@glob(GG_ENGINE_DIR . '/*.meta') ?: []) as $m) {
+        $age = $now - (int)@filemtime($m);
+        // Authenticated sessions touch their meta while streaming; a
+        // meta with no user yet is an unauthenticated hold: 60 s TTL.
+        $ttl = gg_engine_meta_user($m) ? 900 : GG_PREAUTH_TTL;
+        if ($age > $ttl) {
+            $sid = basename($m, '.meta');
+            foreach ((@glob(GG_ENGINE_DIR . '/' . $sid . '-*.pkt') ?: []) as $f) { @unlink($f); }
+            @unlink($m);
+        }
     }
+    foreach ((@glob(GG_ENGINE_DIR . '/*.pkt') ?: []) as $f) {
+        $age = $now - (int)@filemtime($f);
+        if ($age > 900) { @unlink($f); continue; }
+        // Orphan packet (seq 0 posted before any downlink): short TTL.
+        if ($age > GG_PREAUTH_TTL
+            && preg_match('/^([0-9a-f-]{36})-\d+\.pkt$/', basename($f), $mm)
+            && !is_file(GG_ENGINE_DIR . '/' . $mm[1] . '.meta')) {
+            @unlink($f);
+        }
+    }
+}
+/* Serialize session admission (count + meta write) so parallel GETs
+ * cannot race past max_sessions. Held only for the admission check,
+ * never while streaming. Best-effort on hosts with weak flock (NFS). */
+function gg_engine_admission_lock() {
+    $lock = @fopen(GG_ENGINE_DIR . '/.sessions.lock', 'c');
+    if ($lock) { flock($lock, LOCK_EX); }
+    return $lock;
+}
+function gg_engine_admission_unlock($lock): void {
+    if ($lock) { flock($lock, LOCK_UN); fclose($lock); }
 }
 function gg_engine_ip_blocked(string $ip, bool $allowPrivate): bool {
     if ($allowPrivate) { return false; }
@@ -252,7 +294,16 @@ if ($method === 'POST') {
     $seq = (int)$segments[1];
     if ($seq > GG_MAX_SEQ) { gg_engine_reply(400, 'bad seq'); }
     $metaFile = GG_ENGINE_DIR . '/' . $sid . '.meta';
-    if ($seq > 20 && !is_file($metaFile)) { gg_engine_reply(409, 'no session'); }
+    $hasMeta = is_file($metaFile);
+    // Only seq 0 may precede the downlink GET; anything later needs a
+    // live session meta, so unauthenticated POSTs cannot queue packets
+    // for invented session ids.
+    if ($seq > 0 && !$hasMeta) { gg_engine_reply(409, 'no session'); }
+    $authed = $hasMeta && gg_engine_meta_user($metaFile);
+    if ($hasMeta && !$authed
+        && time() - (int)@filemtime($metaFile) > GG_PREAUTH_TTL) {
+        gg_engine_reply(409, 'no session');
+    }
     $files = @glob(GG_ENGINE_DIR . '/*') ?: [];
     if (count($files) > GG_MAX_FILES) {
         gg_engine_cleanup_old();
@@ -260,9 +311,21 @@ if ($method === 'POST') {
             gg_engine_reply(503, 'engine busy');
         }
     }
+    $packetCap = $authed ? GG_MAX_PACKET : GG_PREAUTH_MAX_PACKET;
+    $declared = (int)($_SERVER['CONTENT_LENGTH'] ?? 0);
+    if ($declared > $packetCap) { gg_engine_reply(413, 'packet too large'); }
     $body = file_get_contents('php://input');
-    if ($body === false || strlen($body) > GG_MAX_PACKET) {
+    if ($body === false || strlen($body) > $packetCap) {
         gg_engine_reply(413, 'packet too large');
+    }
+    if (!$authed) {
+        $queued = 0;
+        foreach ((@glob(GG_ENGINE_DIR . '/' . $sid . '-*.pkt') ?: []) as $f) {
+            $queued += (int)@filesize($f);
+        }
+        if ($queued + strlen($body) > GG_PREAUTH_MAX_TOTAL) {
+            gg_engine_reply(413, 'packet too large');
+        }
     }
     $target = GG_ENGINE_DIR . '/' . $sid . '-' . $seq . '.pkt';
     if (!is_file($target)) {
@@ -278,13 +341,20 @@ if ($method !== 'GET') { gg_engine_reply(405, 'method not allowed'); }
 
 /* ---------- downlink: GET engine.php/{sid} (session holder) ---------- */
 $metaFile = GG_ENGINE_DIR . '/' . $sid . '.meta';
+gg_engine_cleanup_old();
+$admission = gg_engine_admission_lock();
 $active = 0;
 foreach ((@glob(GG_ENGINE_DIR . '/*.meta') ?: []) as $m) {
+    if ($m === $metaFile) { continue; }
     if (@filemtime($m) > time() - $cfg['max_seconds'] - 60) { $active++; }
 }
-if ($active >= $cfg['max_sessions']) { gg_engine_reply(503, 'engine full'); }
+if ($active >= $cfg['max_sessions']) {
+    gg_engine_admission_unlock($admission);
+    gg_engine_reply(503, 'engine full');
+}
 file_put_contents($metaFile, json_encode(['t' => time(), 'pid' => getmypid()]));
 @chmod($metaFile, 0600);
+gg_engine_admission_unlock($admission);
 
 $started = time();
 $deadline = $started + $cfg['max_seconds'];
@@ -434,15 +504,21 @@ try {
     $ip = gg_engine_resolve($host, $cfg['allow_private']);
     if ($ip === null) { throw new RuntimeException('target blocked or unresolvable'); }
 
+    $admission = gg_engine_admission_lock();
     $perUser = 0;
     foreach ((@glob(GG_ENGINE_DIR . '/*.meta') ?: []) as $m) {
+        if ($m === $metaFile) { continue; }
         $meta = json_decode((string)@file_get_contents($m), true);
         if (($meta['user'] ?? '') === $user['id']
             && @filemtime($m) > time() - $cfg['max_seconds'] - 60) { $perUser++; }
     }
-    if ($perUser >= $cfg['max_per_user']) { throw new RuntimeException('too many sessions'); }
+    if ($perUser >= $cfg['max_per_user']) {
+        gg_engine_admission_unlock($admission);
+        throw new RuntimeException('too many sessions');
+    }
     file_put_contents($metaFile, json_encode(
         ['t' => $started, 'pid' => getmypid(), 'user' => $user['id']]));
+    gg_engine_admission_unlock($admission);
 
     $remote = (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) ? "tcp://[$ip]" : "tcp://$ip")
         . ':' . $port;

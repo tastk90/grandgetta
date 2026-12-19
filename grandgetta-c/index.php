@@ -7,12 +7,16 @@
  * موتور PHP (بتا، پیش‌فرض خاموش): VLESS/Trojan روی XHTTP packet-up در
  * engine.php بازنویسی شده تا با درخواست/پاسخ HTTP از PHP هاست اشتراکی
  * رد شود؛ فقط TCP، بدون REALITY/WebSocket خام/UDP/Kill Switch. هر
- * نشست یک worker PHP را نگه می‌دارد و هاست ممکن است آن را بکشد.
+ * نشست هم‌زمان حدود ۲ worker PHP می‌خواهد (یکی دان‌لینک، یکی آپ‌لینک)
+ * و هاست ممکن است درخواست بلند را بکشد.
  * Honest limit: the PHP engine is XHTTP packet-up only (TCP, no UDP,
- * no REALITY/raw WebSocket/Kill Switch), one PHP worker per session,
- * and the host may kill long requests or forbid proxying entirely.
+ * no REALITY/raw WebSocket/Kill Switch), ~2 PHP workers per concurrent
+ * session (downlink + uplink), and the host may kill long requests
+ * or forbid proxying entirely.
  */
 declare(strict_types=1);
+ini_set('display_errors', '0');
+ini_set('display_startup_errors', '0');
 
 const GG_VERSION = '0.2.2-beta';
 const GG_DATA_DIR = __DIR__ . '/data';
@@ -343,9 +347,9 @@ function t(string $key): string {
         'income' => ['fa' => 'درآمد', 'en' => 'Income', 'ru' => 'Доход'],
         'system' => ['fa' => 'سیستم', 'en' => 'System', 'ru' => 'Система'],
         'shared_note' => [
-            'fa' => 'نسخهٔ هاست اشتراکی (cPanel) بتا: موتور PHP با VLESS روی XHTTP داخل خود هاست بازنویسی شده (پیش‌فرض خاموش)؛ فقط TCP است و هر نشست یک worker PHP می‌گیرد. کانفیگ سرور اصلی هم کنارش کار می‌کند.',
-            'en' => 'Shared-hosting edition (cPanel), beta: a PHP engine (VLESS over XHTTP) rewritten for shared hosting, off by default; TCP only, one PHP worker per session. Main-server configs still work beside it.',
-            'ru' => 'Версия для shared-хостинга (cPanel), бета: PHP-движок VLESS через XHTTP, по умолчанию выключен; только TCP, один PHP-воркер на сессию.',
+            'fa' => 'نسخهٔ هاست اشتراکی (cPanel) بتا: موتور PHP با VLESS روی XHTTP داخل خود هاست بازنویسی شده (پیش‌فرض خاموش)؛ فقط TCP است و هر نشست هم‌زمان حدود ۲ worker PHP می‌خواهد (دان‌لینک + آپ‌لینک). کانفیگ سرور اصلی هم کنارش کار می‌کند.',
+            'en' => 'Shared-hosting edition (cPanel), beta: a PHP engine (VLESS over XHTTP) rewritten for shared hosting, off by default; TCP only, ~2 PHP workers per concurrent session (downlink + uplink). Main-server configs still work beside it.',
+            'ru' => 'Версия для shared-хостинга (cPanel), бета: PHP-движок VLESS через XHTTP, по умолчанию выключен; только TCP, ~2 PHP-воркера на одновременную сессию (даунлинк + аплинк).',
         ],
     ];
     $l = gg_lang();
@@ -444,7 +448,13 @@ function gg_render_sub_page(array $u, string $state, array $configs, ?array $spo
     echo '<div class="stat"><span>' . ($lang === 'fa' ? 'تعداد کانفیگ' : 'Configs') . '</span><strong>' . count($configs) . '</strong></div>';
     echo '<div class="stat"><span>' . ($lang === 'fa' ? 'انقضا' : 'Expires') . '</span><strong>'
         . ((int)$u['days'] > 0 ? gg_fmt_date((int)$u['created'] + (int)$u['days'] * 86400) : '∞') . '</strong></div></div>';
-    if ($state === 'active') {
+    if ($state === 'active' && !$configs) {
+        echo '<p class="warn">' . ($lang === 'fa'
+            ? 'هنوز کانفیگی برای این اشتراک نیست؛ مدیر باید کانفیگ یا مسیر اضافه کند یا موتور را روشن کند. تا آن وقت چیزی برای واردکردن به اپ نیست.'
+            : ($lang === 'ru'
+                ? 'Для этой подписки пока нет конфигов; администратор должен добавить конфиг или маршрут либо включить движок. Пока импортировать нечего.'
+                : 'This subscription has no configs yet; the admin must add a config or route, or enable the engine. There is nothing to import yet.')) . '</p>';
+    } elseif ($state === 'active') {
         echo '<div class="qr" id="qr" data-text="' . e($subUrl) . '"></div>';
         echo '<button class="btn primary big" data-copy="' . e($subUrl) . '">' . e(t('copy')) . '</button>';
         echo '<div class="app-row">';
@@ -911,12 +921,43 @@ function gg_handle_action(): void {
                 $raw = (string)($_POST['backup_text'] ?? '');
             }
             $data = json_decode($raw, true);
-            if (!is_array($data) || !isset($data['users']) || !isset($data['settings'])) {
+            if (!is_array($data)
+                || !is_array($data['users'] ?? null)
+                || !is_array($data['settings'] ?? null)) {
                 gg_flash('فایل پشتیبان معتبر نیست.', 'err'); gg_redirect('backup');
             }
             $hash = $STORE['admin']['hash'];
             $STORE = array_replace_recursive(gg_defaults(), $data);
             $STORE['admin']['hash'] = $hash; // رمز فعلی می‌ماند
+            // Section types: a crafted backup must not plant a string
+            // where code expects a list/map (later TypeErrors / odd
+            // states). Non-array user rows are dropped, not kept.
+            $STORE['users'] = array_values(array_filter(
+                is_array($STORE['users'] ?? null) ? $STORE['users'] : [], 'is_array'));
+            if (!is_array($STORE['settings'] ?? null)) {
+                $STORE['settings'] = gg_defaults()['settings'];
+            }
+            if (!is_array($STORE['settings']['modules'] ?? null)) {
+                $STORE['settings']['modules'] = gg_defaults()['settings']['modules'];
+            }
+            // A restored backup never silently re-enables the engine or
+            // private destinations, and never imports agent tokens:
+            // the admin re-enables / re-issues them explicitly.
+            $STORE['settings']['engine_enabled'] = false;
+            $STORE['settings']['engine_allow_private'] = false;
+            $STORE['settings']['engine_block_smtp'] =
+                ($STORE['settings']['engine_block_smtp'] ?? true) !== false;
+            $STORE['settings']['engine_max_seconds'] = max(10, min(600,
+                (int)($STORE['settings']['engine_max_seconds'] ?? 120)));
+            $STORE['settings']['engine_max_sessions'] = max(1, min(500,
+                (int)($STORE['settings']['engine_max_sessions'] ?? 50)));
+            $STORE['settings']['engine_max_per_user'] = max(1, min(100,
+                (int)($STORE['settings']['engine_max_per_user'] ?? 10)));
+            if (!is_array($STORE['agent'] ?? null)) {
+                $STORE['agent'] = ['tokens' => [], 'log' => []];
+            }
+            $STORE['agent']['tokens'] = [];
+            if (!is_array($STORE['agent']['log'] ?? null)) { $STORE['agent']['log'] = []; }
             // Imported values get the same validation as save-time ones;
             // a crafted backup must not plant javascript: hrefs etc.
             $STORE['settings']['support_url'] = gg_https_url($STORE['settings']['support_url'] ?? '');
@@ -936,7 +977,7 @@ function gg_handle_action(): void {
             }
             gg_log('پشتیبان بازیابی شد');
             gg_persist();
-            gg_flash('پشتیبان بازیابی شد؛ رمز مدیر فعلی حفظ شد.');
+            gg_flash('پشتیبان بازیابی شد؛ رمز مدیر فعلی حفظ شد، موتور خاموش ماند و توکن‌های دستیار وارد نشدند.');
             gg_redirect('backup');
         default:
             gg_redirect($page);
@@ -1069,7 +1110,7 @@ function gg_page_setup(): void {
     echo '<form method="post"><input type="hidden" name="csrf" value="' . gg_csrf() . '"><input type="hidden" name="action" value="setup">';
     echo '<label>نام پنل<input name="title" value="Grandgetta C" required></label>';
     echo '<label>رمز مدیر (حداقل ۸ حرف)<input type="password" name="password" required minlength="8" autocomplete="new-password"></label>';
-    echo '<label class="check"><input type="checkbox" name="demo" value="1" checked> کاربر نمونهٔ دمو بساز</label>';
+    echo '<label class="check"><input type="checkbox" name="demo" value="1"> کاربر نمونهٔ دمو بساز</label>';
     echo '<button class="btn primary big" type="submit">نصب کن</button></form></div>';
     gg_layout_end();
 }
@@ -1244,9 +1285,11 @@ function gg_page_engine(): void {
     foreach ($rows as $k => $v) {
         echo '<div class="row"><span>' . e($k) . '</span><strong>' . e($v) . '</strong></div>';
     }
-    echo '<p class="muted small">هر نشست زنده یک worker PHP را تا پایانش نگه می‌دارد؛ '
-        . 'سقف worker هاست، سقف واقعی هم‌زمانی است. اگر هاست درخواست بلند را بکشد، '
-        . 'نشست قطع می‌شود و اپ باید دوباره وصل شود.</p></section>';
+    echo '<p class="muted small">هر نشست زنده حدود ۲ worker PHP می‌خواهد: یکی دان‌لینک را '
+        . 'تا پایان نگه می‌دارد و بسته‌های آپ‌لینک به worker آزاد دوم نیاز دارند؛ پس سقف '
+        . 'واقعی هم‌زمانی حدود نصف سقف worker هاست است و استخر تمام‌شده بسته‌ها را گیر '
+        . 'می‌اندازد. اگر هاست درخواست بلند را بکشد، نشست قطع می‌شود و اپ باید دوباره '
+        . 'وصل شود.</p></section>';
     echo '<section class="card"><h2>کانفیگ موتور کاربران</h2>';
     if (!gg_engine_on()) { echo '<p class="muted">موتور خاموش است؛ کانفیگ‌ها بعد از روشن‌کردن ساخته و به اشتراک اضافه می‌شوند.</p>'; }
     foreach ($STORE['users'] as $u) {
@@ -1259,6 +1302,7 @@ function gg_page_engine(): void {
     echo '</section><section class="card"><h2>محدودیت‌های صادقانه موتور</h2><ul class="limits">'
         . '<li>فقط TCP؛ UDP و DNS خام رد می‌شود (در اپ DNS روی TCP یا DoH بگذار).</li>'
         . '<li>REALITY و WebSocket خام و Kill Switch و جلوگیری از نشت DNS روی PHP اشتراکی ممکن نیست.</li>'
+        . '<li>هر نشست هم‌زمان حدود ۲ worker PHP می‌خواهد (دان‌لینک + آپ‌لینک).</li>'
         . '<li>سرعت و پایداری به هاست بستگی دارد؛ برای فروش جدی جای سرور اصلی را نمی‌گیرد.</li>'
         . '<li>مصرف موتور واقعی شمرده و از حجم کاربر کم می‌شود؛ مقصد خصوصی و SMTP پیش‌فرض بسته‌اند.</li>'
         . '<li>بتا است؛ اول با یک کاربر تست کن، بعد به بقیه بده.</li></ul></section>';

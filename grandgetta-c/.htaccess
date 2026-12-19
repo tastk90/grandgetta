@@ -11,6 +11,6 @@ Options -Indexes
 # Engine sessions: /engine/{session} -> engine.php/{session} (PATH_INFO)
 RewriteEngine On
 RewriteRule ^engine/(.*)$ engine.php/$1 [L,QSA]
-<FilesMatch "^(store\.json(\.tmp.*)?|login_gate\.json(\.lock)?|.*\.(lock|pkt|meta))$">
+<FilesMatch "^(store\.json(\.tmp.*)?|login_gate\.json(\.lock)?|.*\.(lock|pkt|meta)(\.tmp.*)?|.*\.tmp[0-9a-f]+)$">
   Require all denied
 </FilesMatch>

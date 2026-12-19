@@ -53,8 +53,9 @@ Xray/sing-box binaries cannot run on shared hosting, so the engine is
 rewritten in pure PHP (`engine.php`): **VLESS and Trojan over XHTTP
 packet-up**, the one transport that fits PHP request/response.
 TCP only — no UDP/raw DNS, no REALITY, no raw WebSocket, no Kill
-Switch. Each live session holds one PHP worker and the host may kill
-long requests. Traffic really exits from the host IP; many shared
+Switch. Each concurrent session needs ~2 PHP workers (one holds the
+downlink, uplink POSTs need a second free worker) and the host may
+kill long requests. Traffic really exits from the host IP; many shared
 hosts forbid proxying and may suspend the account, so the engine is
 off by default. Enable it on the "PHP engine (beta)" page.
 
