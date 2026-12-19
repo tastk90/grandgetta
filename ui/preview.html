@@ -64,7 +64,7 @@
 </div>
 <div class="topbar-spacer"></div>
 <span class="chip runtime-chip" id="runtime-label" title="حالت اجرا خودکار از سرور تشخیص داده می‌شود؛ انتخاب دستی ندارد">در حال تشخیص حالت اجرا…</span>
-<button class="icon-btn" id="theme-btn" title="تم روشن/تیره" aria-label="تم روشن/تیره">
+<button class="icon-btn" id="theme-btn" title="تم روشن/تیره" aria-label="تم روشن/تیره" aria-pressed="false">
 <svg class="ic" aria-hidden="true" focusable="false"><use href="#i-moon"/></svg>
 </button>
 <button class="icon-btn" id="refresh-btn" title="بازخوانی" aria-label="بازخوانی">
@@ -173,15 +173,15 @@ stroke-dasharray="351.86" stroke-dashoffset="351.86"/>
 <div class="form-grid">
 <div class="field">
 <label for="f-name">نام کاربر</label>
-<input id="f-name" required maxlength="64" placeholder="مثلاً ali" autocomplete="off">
+<input id="f-name" required maxlength="64" placeholder="مثلاً ali" autocomplete="off" autocapitalize="none" spellcheck="false">
 </div>
 <div class="field">
 <label for="f-quota">سقف حجم (گیگابایت)</label>
-<input id="f-quota" type="number" min="0" step="any" value="50" required>
+<input id="f-quota" type="number" min="0" step="any" value="50" required inputmode="decimal">
 </div>
 <div class="field">
 <label for="f-days">مدت (روز)</label>
-<input id="f-days" type="number" min="1" step="1" value="30" required>
+<input id="f-days" type="number" min="1" step="1" value="30" required inputmode="numeric">
 </div>
 <button class="btn btn-primary" type="submit" id="create-btn">
 <svg class="ic" aria-hidden="true" focusable="false"><use href="#i-plus"/></svg>
@@ -191,11 +191,11 @@ stroke-dasharray="351.86" stroke-dashoffset="351.86"/>
 </form>
 <div class="card">
 <h3>فهرست کاربران</h3>
-<p class="card-sub" id="users-sub">در حال بارگذاری…</p>
+<p class="card-sub" id="users-sub">در حال بارگذاری…</p><div class="search" style="margin-bottom:8px"><svg class="ic" aria-hidden="true"><use href="#i-search"/></svg><input id="user-search" type="search" placeholder="جست‌وجوی کاربر…" aria-label="جست‌وجوی کاربر"></div>
 <div class="table-wrap">
 <table>
 <thead><tr>
-<th>نام</th><th>مصرف</th><th>سقف</th><th>وضعیت</th><th>انقضا</th><th>عملیات</th>
+<th scope="col">نام</th><th scope="col">مصرف</th><th scope="col">سقف</th><th scope="col">وضعیت</th><th scope="col">انقضا</th><th scope="col">عملیات</th>
 </tr></thead>
 <tbody id="users-body"></tbody>
 </table>
@@ -213,13 +213,13 @@ stroke-dasharray="351.86" stroke-dashoffset="351.86"/>
 <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:8px">
 <div class="search">
 <svg class="ic" aria-hidden="true" focusable="false"><use href="#i-search"/></svg>
-<input id="route-search" type="search" placeholder="جست‌وجو در مسیرها و پروتکل‌ها…">
+<input id="route-search" type="search" placeholder="جست‌وجو در مسیرها و پروتکل‌ها…" aria-label="جست‌وجو در مسیرها">
 </div>
-<span class="chip" id="routes-count"></span>
+<span class="chip" id="routes-count" aria-live="polite"></span>
 </div>
 <div class="table-wrap">
 <table>
-<thead><tr><th>مسیر</th><th>پروتکل</th><th>پورت</th><th>انتقال</th><th>وضعیت</th></tr></thead>
+<thead><tr><th scope="col">مسیر</th><th scope="col">پروتکل</th><th scope="col">پورت</th><th scope="col">انتقال</th><th scope="col">وضعیت</th></tr></thead>
 <tbody id="routes-body"></tbody>
 </table>
 </div>
@@ -265,7 +265,7 @@ stroke-dasharray="351.86" stroke-dashoffset="351.86"/>
 <option value="team">تیمی / خانوادگی</option>
 <option value="seller">فروشنده — اشتراک می‌فروشم</option>
 <option value="reseller">نماینده / ری‌سلر</option>
-<option value="pro">حرفه‌ای — همه‌چیز کامل</option>
+<option value="pro">حرفه‌ای — همه‌چیز کامل</option><option value="custom">سفارشی — خودم تنظیم می‌کنم</option>
 </select>
 </div>
 <div class="field">
@@ -292,8 +292,9 @@ stroke-dasharray="351.86" stroke-dashoffset="351.86"/>
 <h3>ماژول‌ها و رفتار سرویس</h3>
 <p class="card-sub">وضعیت فعلی از سرور خوانده شده است.</p>
 <div id="settings-rows"><div class="empty">در حال بارگذاری…</div></div>
+<p class="load-error" id="settings-load-error" role="alert" hidden></p>
 <div style="margin-top:18px;display:flex;gap:10px;flex-wrap:wrap">
-<button class="btn btn-primary" id="save-settings">ذخیرهٔ تنظیمات</button>
+<button class="btn btn-primary" id="save-settings" disabled>ذخیرهٔ تنظیمات</button>
 <button class="btn btn-ghost" id="reset-settings">بازگردانی از سرور</button>
 </div>
 </div>
@@ -329,7 +330,7 @@ stroke-dasharray="351.86" stroke-dashoffset="351.86"/>
 تنظیمات
 </button>
 </nav>
-<div class="toast" id="toast" role="status"></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
 <script src="/session.js"></script>
 <script src="/note.js" defer></script>
 <script src="/panel.js" defer></script>
