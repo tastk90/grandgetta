@@ -21,7 +21,11 @@
 | ذخیره‌سازی U3 | ‏۱۰ گیگ، ۵ باکت |
 | KV | ‏۱ گیگ، ۳ میلیون خواندن در ماه |
 
-قیمت‌ها و پلن‌ها: https://altare.gg/en/pricing
+قیمت‌ها و پلن‌ها: https://altare.gg/en/pricing (بررسی‌شده ۲۰ دسامبر ۲۰۲۶)
+
+> پورت اضافه (allocation) در Altare رایگان نیست: هر پورت ‎$0.05‎ یک‌باره
+> با bolts است (با پاداش روزانه هم می‌شود جمعش کرد). لازمش نداری:
+> با روش Cloudflare Tunnel در قدم ۸، همان یک پورت SSH کافی است.
 
 پنل Grandgetta حدود ۳٫۳ مگ رم می‌گیرد؛ یعنی از ۴ گیگ رم سرور،
 تقریباً همه‌اش برای موتور VPN و کاربرهایت می‌ماند.
@@ -160,6 +164,50 @@ ssh -L 12053:127.0.0.1:12053 root@آدرس-سرورت -p پورت
 http://127.0.0.1:12053
 ```
 
+## قدم ۸: فقط پورت SSH داری؟ Cloudflare Tunnel — ساده‌ترین راه
+
+سندباکس Altare ‏systemd ندارد و پورت عمومی اضافه هم پولی است (bolts).
+لازم نیست بخری: پنل و کانفیگ روی خود سرور می‌مانند و Cloudflare Tunnel
+خودش به بیرون وصل می‌شود. فقط همین سه کار:
+
+**۱. توکن بگیر** (در Cloudflare، بدون هیچ دستوری):
+
+```text
+Networking → Tunnels → Create a tunnel → Debian (64-bit)
+```
+
+فقط توکن طولانی (`eyJ...`) را کپی کن. دستور `service install` را نزن.
+
+**۲. روی سرور همین یک دستور را بزن** و توکن را وقتی پرسید پیست کن
+(مخفی می‌ماند، چاپ نمی‌شود):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/tastk90/grandgetta/main/scripts/cloudflare-tunnel.sh | bash -s -- install
+```
+
+خودش `cloudflared` را فقط یک بار و سبک دانلود می‌کند، اجراش می‌کند و
+دو مسیری را که باید بسازی چاپ می‌کند.
+
+**۳. همان دو مسیر را در Cloudflare بساز**
+(`Routes → Add route → Published application`):
+
+```text
+panel.yourdomain.com → http://127.0.0.1:8787
+sub.yourdomain.com   → http://127.0.0.1:8080
+```
+
+تمام. پنل روی `https://panel.yourdomain.com` باز می‌شود؛ آنجا یک
+Inbound ‏VLESS + XHTTP روی پورت `8080` با `Mode: packet-up` و
+`Security: none` بساز و لینک نهایی را با دستور `link` بگیر.
+جزئیات کامل: [آموزش Cloudflare Tunnel](cloudflare-tunnel.md)
+
+بعد از ری‌استارت سرور، بدون دانلود دوباره:
+
+```bash
+bash ~/.gak-panel/bin/cloudflare-tunnel.sh restart
+```
+
+
 ## بده ایجنتت برات انجام بدهد
 
 اگر ایجنت هوش مصنوعی داری (مثل Muse)، لازم نیست خودت همه‌چیز را بزنی.
@@ -242,5 +290,5 @@ bash ~/.grandgetta-install.*/scripts/gak_user_mode.sh logs singbox
 ```
 
 ۴. در اپ پینگ کانفیگ را بگیر؛ پینگ باید عدد بدهد، نه timeout.
-۵. اگر فقط پورت SSH را داری و allocation اضافه نمی‌شود، VPN از بیرون
-قابل اتصال نیست؛ فقط پنل با تونل SSH کار می‌کند. allocation دوم لازم است.
+۵. اگر فقط پورت SSH را داری، allocation نخر: قدم ۸ (Cloudflare Tunnel)
+را اجرا کن؛ بدون هیچ پورت اضافه‌ای پنل و کانفیگ از بیرون باز می‌شوند.

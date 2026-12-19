@@ -21,7 +21,12 @@ Every command is in a code block — hit GitHub's copy button and paste.
 | U3 storage | 10 GB, 5 buckets |
 | KV | 1 GB, 3M reads/month |
 
-Pricing: https://altare.gg/en/pricing
+Pricing: https://altare.gg/en/pricing (checked 20 Dec 2026)
+
+> Extra ports (allocations) on Altare are not free: each port is a
+> one-time $0.05 in bolts (daily rewards can cover it). You don't need
+> one: with the Cloudflare Tunnel method in Step 8, the single SSH
+> port is enough.
 
 The Grandgetta panel uses ~3.3 MiB RAM, so almost all of the 4 GB
 stays free for the VPN engine and your users.
@@ -160,6 +165,49 @@ Then open in your browser:
 http://127.0.0.1:12053
 ```
 
+## Step 8: Only the SSH port? Cloudflare Tunnel — the simplest way
+
+The Altare sandbox has no systemd and extra public ports cost bolts.
+You don't have to buy one: the panel and config stay on the server and
+Cloudflare Tunnel connects outward by itself. Just these three things:
+
+**1. Get a token** (in Cloudflare, no commands):
+
+```text
+Networking → Tunnels → Create a tunnel → Debian (64-bit)
+```
+
+Copy only the long token (`eyJ...`). Do not run `service install`.
+
+**2. On the server run this one command** and paste the token when
+asked (it stays hidden, never printed):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/tastk90/grandgetta/main/scripts/cloudflare-tunnel.sh | bash -s -- install
+```
+
+It downloads `cloudflared` once, lightweight, runs it, and prints the
+two routes you need to create.
+
+**3. Create those two routes in Cloudflare**
+(`Routes → Add route → Published application`):
+
+```text
+panel.yourdomain.com → http://127.0.0.1:8787
+sub.yourdomain.com   → http://127.0.0.1:8080
+```
+
+Done. The panel opens at `https://panel.yourdomain.com`; there create
+a VLESS + XHTTP inbound on port `8080` with `Mode: packet-up` and
+`Security: none`, then get the final link with the `link` command.
+Full details: [Cloudflare Tunnel tutorial](cloudflare-tunnel.md)
+
+After a server restart, no re-download needed:
+
+```bash
+bash ~/.gak-panel/bin/cloudflare-tunnel.sh restart
+```
+
 ## Let your agent do it for you
 
 If you have an AI agent (like Muse), you don't have to click it all.
@@ -242,6 +290,6 @@ bash ~/.grandgetta-install.*/scripts/gak_user_mode.sh logs singbox
 ```
 
 4. Ping the config in your app; it must return a number, not timeout.
-5. With only the SSH port and no extra allocation, the VPN is not
-reachable from outside; only the panel tunnel works. A second
-allocation is required.
+5. With only the SSH port, don't buy an allocation: run Step 8
+(Cloudflare Tunnel); panel and config open from outside with no
+extra port at all.
