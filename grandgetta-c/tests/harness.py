@@ -74,10 +74,19 @@ with open(ROOT + '/router.php', 'w') as f:
     f.write("<?php $u=strtok($_SERVER['REQUEST_URI'],'?');"
             " if(strpos($u,'/engine.php')===0){ $_SERVER['PATH_INFO']=substr($u,strlen('/engine.php'))?:null;"
             " require __DIR__.'/engine.php'; return true; } return false;")
-php = subprocess.Popen([PHP, '-S', f'127.0.0.1:{PHP_PORT}', '-t', ROOT, ROOT + '/router.php'],
-    env=dict(os.environ, PHP_CLI_SERVER_WORKERS='32'),
-    stdout=open('/tmp/ggc-fix/php.log', 'w'), stderr=subprocess.STDOUT, start_new_session=True)
+# FPM-pool emulation: N single-worker php -S backends, front proxy
+# dispatches each request to a free backend like Apache/LiteSpeed+FPM.
+# (One multi-worker php -S queues an uplink POST behind the downlink
+# GET inside a single worker — a php -S accept flaw, not FPM behaviour;
+# see keepalive_proxy.py header.)
+BACKEND_PORTS = [18201 + i for i in range(8)]
+php_procs = [subprocess.Popen([PHP, '-S', f'127.0.0.1:{p}', '-t', ROOT, ROOT + '/router.php'],
+    env=dict(os.environ, PHP_CLI_SERVER_WORKERS='1'),
+    stdout=open('/tmp/ggc-fix/php.log', 'a'), stderr=subprocess.STDOUT, start_new_session=True)
+    for p in BACKEND_PORTS]
+php = php_procs[0]
 proxy = subprocess.Popen([sys.executable, HERE + '/keepalive_proxy.py'],
+    env=dict(os.environ, GGC_BACKENDS=','.join(str(p) for p in BACKEND_PORTS)),
     stdout=open('/tmp/ggc-fix/proxy.log', 'w'), stderr=subprocess.STDOUT, start_new_session=True)
 time.sleep(1.5)
 def xray_cfg(proto, cred):
@@ -124,19 +133,21 @@ def wait_stats(pred, timeout=8):
         time.sleep(0.25)
     return stats()
 print(f'== {LABEL} ==')
-for label, url in [('probe unauthenticated 404', f'http://127.0.0.1:{PHP_PORT}/engine.php?probe=1'),
-                   ('engine root 404', f'http://127.0.0.1:{PHP_PORT}/engine.php')]:
+for label, url in [('probe unauthenticated 404', f'http://127.0.0.1:{BACKEND_PORTS[0]}/engine.php?probe=1'),
+                   ('engine root 404', f'http://127.0.0.1:{BACKEND_PORTS[0]}/engine.php')]:
     try:
         body = urllib.request.urlopen(url, timeout=5).read().decode()
         check(label, False, body[:80])
     except urllib.error.HTTPError as e:
         check(label, e.code == 404, f'HTTP {e.code}')
 cj = http.cookiejar.CookieJar(); opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj))
-opener.open(f'http://127.0.0.1:{PHP_PORT}/index.php', timeout=5)
-opener.open(f'http://127.0.0.1:{PHP_PORT}/index.php',
-            data=urllib.parse.urlencode({'action': 'login', 'password': 'testpass123'}).encode(), timeout=5)
+login_page = opener.open(f'http://127.0.0.1:{BACKEND_PORTS[0]}/index.php', timeout=5).read().decode()
+import re as _re
+csrf = _re.search(r'name="csrf" value="([0-9a-f]+)"', login_page).group(1)
+opener.open(f'http://127.0.0.1:{BACKEND_PORTS[0]}/index.php',
+            data=urllib.parse.urlencode({'action': 'login', 'password': 'testpass123', 'csrf': csrf}).encode(), timeout=5)
 try:
-    probe = json.loads(opener.open(f'http://127.0.0.1:{PHP_PORT}/engine.php?probe=1', timeout=5).read())
+    probe = json.loads(opener.open(f'http://127.0.0.1:{BACKEND_PORTS[0]}/engine.php?probe=1', timeout=5).read())
     check('probe with admin session works', probe.get('enabled') is True and probe.get('transport') == 'xhttp-packet-up', str(probe)[:100])
 except Exception as e:
     check('probe with admin session works', False, str(e))
@@ -167,7 +178,8 @@ check('usage bytes_down = payload + small overhead', 0 <= (s['bytes_down'] - bef
       f"delta_down={s['bytes_down']-before['bytes_down']} overhead={(s['bytes_down']-before['bytes_down'])-307200}")
 store = json.load(open(ROOT + '/data/store.json'))
 check('user used_gb recorded > 0', store['users'][0]['used_gb'] > 0, str(store['users'][0]['used_gb']))
-os.killpg(x.pid, signal.SIGTERM); os.killpg(proxy.pid, signal.SIGTERM); os.killpg(php.pid, signal.SIGTERM)
+os.killpg(x.pid, signal.SIGTERM); os.killpg(proxy.pid, signal.SIGTERM)
+for p in php_procs: os.killpg(p.pid, signal.SIGTERM)
 fails = [r for r in results if not r[1]]
 print(f"\n{len(results)-len(fails)}/{len(results)} PASS  [{LABEL}]")
 if fails: print('FAILURES:', [f[0] for f in fails])

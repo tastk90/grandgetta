@@ -30,7 +30,7 @@ work alongside the PHP engine.
 ## Install on cPanel
 
 1. Create a subdomain or folder in cPanel (e.g. `panel.example.com`).
-2. Upload `grandgetta-c-0.2.1-beta.zip` in File Manager into that folder and Extract.
+2. Upload `grandgetta-c-0.2.2-beta.zip` in File Manager into that folder and Extract.
 3. In **MultiPHP Manager** set PHP to **8.0 or higher**.
 4. In **SSL/TLS Status** issue a free certificate and enable HTTPS.
 5. Open the panel URL, create the admin password (8+ chars) and pick your goal.
@@ -68,3 +68,36 @@ off by default. Enable it on the "PHP engine (beta)" page.
   logged-in panel admin session and returns a plain 404 otherwise.
 - Limits unchanged: TCP only, no UDP/REALITY/raw WebSocket, beta,
   engine off by default. Not yet tested on real cPanel/HTTPS.
+
+## Changes in 0.2.2-beta
+
+- Download-stall investigation: the intermittent 10 s stall seen in
+  local retests was traced to PHP's built-in dev server
+  (`php -S` multi-worker accepts the uplink POST into the same worker
+  that is holding the downlink GET, so the packet never starts).
+  Apache/LiteSpeed + FPM dispatch each request to a free pool worker
+  and do not do this. The test harness now emulates an FPM pool
+  (8 single-worker backends, free-worker dispatch): **23/23 PASS in
+  10 consecutive runs** plus **50/50** 1 MB downloads (25 VLESS +
+  25 Trojan), exact bytes. Capacity honesty: uplink POSTs need a
+  second free PHP worker while a session's downlink is held — plan
+  on ~2 workers per concurrent session; an exhausted host pool will
+  still stall packets.
+- UI security hardening: strict CSP (self-only scripts/styles/fonts),
+  nosniff, frame denial, no-referrer, Permissions-Policy and HSTS on
+  direct HTTPS across panel/subscription/API/download responses;
+  CSRF tokens now also on setup, login, sponsor report and the
+  backup/.ovpn downloads; atomic login rate-limit (parallel guessing
+  can no longer race past it); session fixation closed at setup,
+  strict-mode sessions, idle timeout, current-password check and
+  session regeneration on password change; backup import revalidates
+  URLs/theme/lang (no `javascript:` hrefs); `.htaccess` denies store
+  temp files, login-gate and engine packet/meta files and no longer
+  500s under PHP-FPM; a corrupt `store.json` no longer reopens the
+  installer. Verified locally: 37/37 security checks (headers,
+  cookie flags, CSRF rejects, XSS payloads escaped, parallel-login
+  lockout). Apache `.htaccess` enforcement itself was not run
+  locally (php -S ignores it); on nginx add
+  `location ^~ /data/ { deny all; }`.
+- Limits unchanged: TCP only, beta, engine off by default. Real
+  cPanel/HTTPS still NOT RUN.

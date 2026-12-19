@@ -22,6 +22,10 @@
  * - Each live session holds one PHP worker for its whole life and the
  *   host may kill it at max_execution_time; the session then ends and
  *   the client must reconnect. Worker count = hard concurrency cap.
+ *   Uplink POSTs need a SECOND free worker while the downlink GET is
+ *   held, so the host PHP pool must exceed the live session count
+ *   (plan on ~2 workers per concurrent session); a pool of 1 can
+ *   never carry a session, and an exhausted pool stalls new packets.
  * - PATH_INFO must reach PHP (engine.php/{session}); some hosts strip
  *   it. The panel probe reports what this host actually gives us.
  * - Traffic really passes through this host and its IP is the exit.
@@ -30,7 +34,7 @@
  */
 declare(strict_types=1);
 
-const GG_ENGINE_VERSION = '0.2.1-beta';
+const GG_ENGINE_VERSION = '0.2.2-beta';
 const GG_DATA_DIR = __DIR__ . '/data';
 const GG_STORE = GG_DATA_DIR . '/store.json';
 const GG_LOCK = GG_DATA_DIR . '/store.lock';
@@ -112,6 +116,9 @@ function gg_engine_padding(): void {
 }
 function gg_engine_reply(int $code, string $body = ''): void {
     http_response_code($code);
+    header('X-Content-Type-Options: nosniff');
+    header('X-Frame-Options: DENY');
+    header('Referrer-Policy: no-referrer');
     header('Content-Type: text/plain; charset=utf-8');
     header('Cache-Control: no-store');
     header('Content-Length: ' . strlen($body));
@@ -204,6 +211,9 @@ if (isset($_GET['probe'])) {
     $cfg = gg_engine_settings($store);
     header('Content-Type: application/json');
     header('Cache-Control: no-store');
+    header('X-Content-Type-Options: nosniff');
+    header('X-Frame-Options: DENY');
+    header('Referrer-Policy: no-referrer');
     echo json_encode([
         'engine' => 'grandgetta-c-php',
         'beta' => true,

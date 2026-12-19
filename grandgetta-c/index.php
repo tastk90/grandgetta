@@ -14,16 +14,20 @@
  */
 declare(strict_types=1);
 
-const GG_VERSION = '0.2.1-beta';
+const GG_VERSION = '0.2.2-beta';
 const GG_DATA_DIR = __DIR__ . '/data';
 const GG_STORE = GG_DATA_DIR . '/store.json';
 const GG_LOCK = GG_DATA_DIR . '/store.lock';
 
+ini_set('session.use_strict_mode', '1');
+ini_set('session.use_only_cookies', '1');
 session_name('ggc_session');
 session_set_cookie_params([
     'httponly' => true,
     'samesite' => 'Lax',
-    'secure' => (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off'),
+    'secure' => (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+        || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https'),
+    'path' => rtrim(dirname($_SERVER['SCRIPT_NAME'] ?? '/'), '/') . '/',
 ]);
 session_start();
 
@@ -62,16 +66,36 @@ function gg_defaults(): array {
         'login_fails' => [],
     ];
 }
-function gg_load(): array {
+function gg_protect_data_dir(): void {
+    // Zip-extract insurance: if the deny-all files were dropped, rewrite
+    // them. (Apache/LiteSpeed honour .htaccess; nginx needs a manual
+    // `location ^~ /data/ { deny all; }` — documented in the README.)
     if (!is_dir(GG_DATA_DIR)) { @mkdir(GG_DATA_DIR, 0755, true); }
+    if (!is_file(GG_DATA_DIR . '/.htaccess')) {
+        @file_put_contents(GG_DATA_DIR . '/.htaccess',
+            "Require all denied\n<IfModule mod_access_compat.c>\nDeny from all\n</IfModule>\nOptions -Indexes\n");
+    }
+    if (!is_file(GG_DATA_DIR . '/index.html')) {
+        @file_put_contents(GG_DATA_DIR . '/index.html', "not found\n");
+    }
+}
+function gg_load(): array {
+    gg_protect_data_dir();
     if (!is_file(GG_STORE)) { return gg_defaults(); }
     $raw = @file_get_contents(GG_STORE);
     $data = $raw ? json_decode($raw, true) : null;
-    if (!is_array($data)) { return gg_defaults(); }
+    if (!is_array($data)) {
+        // A store that exists but does not decode must NOT reopen the
+        // installer (that would hand the panel to the first visitor).
+        http_response_code(500);
+        header('Content-Type: text/plain; charset=utf-8');
+        echo 'store.json is corrupt; restore a backup or remove it manually to reinstall.';
+        exit;
+    }
     return array_replace_recursive(gg_defaults(), $data);
 }
 function gg_save(array $store): bool {
-    if (!is_dir(GG_DATA_DIR)) { @mkdir(GG_DATA_DIR, 0755, true); }
+    gg_protect_data_dir();
     $lock = @fopen(GG_LOCK, 'c');
     if ($lock) { flock($lock, LOCK_EX); }
     $tmp = GG_STORE . '.tmp' . bin2hex(random_bytes(4));
@@ -89,7 +113,67 @@ function gg_log(string $what): void {
 }
 
 /* ---------- helpers ---------- */
-function e($v): string { return htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8'); }
+function e($v): string { return htmlspecialchars((string)$v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'); }
+function gg_is_https(): bool {
+    return !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off';
+}
+function gg_security_headers(): void {
+    // No inline scripts anywhere; the only inline style is numeric chart
+    // bar widths, hence style-src-attr. Fonts/CSS/JS are local files.
+    header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; "
+        . "style-src-attr 'unsafe-inline'; img-src 'self' https:; font-src 'self'; "
+        . "connect-src 'none'; form-action 'self'; base-uri 'none'; "
+        . "frame-ancestors 'none'; object-src 'none'");
+    header('X-Content-Type-Options: nosniff');
+    header('X-Frame-Options: DENY');
+    header('Referrer-Policy: no-referrer');
+    header('Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=(), clipboard-write=(self)');
+    header('Cache-Control: no-store');
+    if (gg_is_https()) {
+        // Direct HTTPS only; includeSubDomains is the host owner's call.
+        header('Strict-Transport-Security: max-age=31536000');
+    }
+}
+function gg_https_url($u): string {
+    $u = trim((string)$u);
+    return preg_match('#^https://[^\s"\'<>\\\\]+$#', $u) && filter_var($u, FILTER_VALIDATE_URL) ? $u : '';
+}
+function gg_host(): string {
+    $host = (string)($_SERVER['HTTP_HOST'] ?? 'localhost');
+    return preg_match('/^(\[[0-9a-fA-F:]+\]|[A-Za-z0-9.\-]+)(:\d{1,5})?$/', $host) ? $host : 'localhost';
+}
+/* Atomic login gate: the attempt is recorded under lock BEFORE
+ * password_verify, so parallel guesses cannot race past the limit
+ * (the old check-then-append on the shared store recorded 3 of 24
+ * parallel failures). Returns true when this attempt may proceed. */
+function gg_login_gate(string $ip): bool {
+    gg_protect_data_dir();
+    $f = GG_DATA_DIR . '/login_gate.json';
+    $h = @fopen($f . '.lock', 'c');
+    if ($h) { flock($h, LOCK_EX); }
+    $d = json_decode((string)@file_get_contents($f), true);
+    $d = is_array($d) ? array_values(array_filter($d,
+        fn($x) => is_array($x) && time() - (int)($x['t'] ?? 0) < 900)) : [];
+    $mine = count(array_filter($d, fn($x) => ($x['ip'] ?? '') === $ip));
+    if ($mine < 8) {
+        $d[] = ['ip' => $ip, 't' => time()];
+        @file_put_contents($f, json_encode(array_slice($d, -1000)));
+        @chmod($f, 0600);
+    }
+    if ($h) { flock($h, LOCK_UN); fclose($h); }
+    return $mine < 8;
+}
+function gg_login_gate_clear(string $ip): void {
+    $f = GG_DATA_DIR . '/login_gate.json';
+    $h = @fopen($f . '.lock', 'c');
+    if ($h) { flock($h, LOCK_EX); }
+    $d = json_decode((string)@file_get_contents($f), true);
+    if (is_array($d)) {
+        $d = array_values(array_filter($d, fn($x) => ($x['ip'] ?? '') !== $ip));
+        @file_put_contents($f, json_encode($d));
+    }
+    if ($h) { flock($h, LOCK_UN); fclose($h); }
+}
 function gg_id(): string { return bin2hex(random_bytes(6)); }
 function gg_token(): string { return bin2hex(random_bytes(16)); }
 function gg_csrf(): string {
@@ -99,11 +183,19 @@ function gg_csrf(): string {
 function gg_csrf_ok(): bool {
     return isset($_POST['csrf']) && hash_equals(gg_csrf(), (string)$_POST['csrf']);
 }
-function gg_is_admin(): bool { return !empty($_SESSION['admin']); }
+function gg_is_admin(): bool {
+    if (empty($_SESSION['admin'])) { return false; }
+    if (time() - (int)($_SESSION['seen'] ?? 0) > 7200) {
+        $_SESSION = [];
+        return false;
+    }
+    $_SESSION['seen'] = time();
+    return true;
+}
 function gg_base_url(): string {
     $https = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
         || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
-    $host = $_SERVER['HTTP_HOST'] ?? 'localhost';
+    $host = gg_host();
     $path = strtok($_SERVER['REQUEST_URI'] ?? '/', '?');
     return ($https ? 'https' : 'http') . '://' . $host . $path;
 }
@@ -310,13 +402,13 @@ function gg_handle_sub(string $token): void {
         $total = (float)$u['gb'] > 0 ? (int)((float)$u['gb'] * 1073741824) : 0;
         $used = (int)((float)$u['used_gb'] * 1073741824);
         $expire = (int)$u['days'] > 0 ? (int)$u['created'] + (int)$u['days'] * 86400 : 0;
+        gg_security_headers();
         header('Content-Type: text/plain; charset=utf-8');
         header('Subscription-Userinfo: upload=0; download=' . $used . '; total=' . $total . '; expire=' . $expire);
         header('Profile-Title: base64:' . base64_encode((string)$STORE['settings']['title']));
         header('Profile-Update-Interval: 12');
-        if (!empty($STORE['settings']['support_url'])) {
-            header('Support-Url: ' . $STORE['settings']['support_url']);
-        }
+        $supportUrl = gg_https_url($STORE['settings']['support_url'] ?? '');
+        if ($supportUrl !== '') { header('Support-Url: ' . $supportUrl); }
         if ($state !== 'active') { http_response_code(403); }
         $plain = implode("\n", $configs);
         echo $format === 'plain' ? $plain : base64_encode($plain);
@@ -332,6 +424,7 @@ function gg_render_sub_page(array $u, string $state, array $configs, ?array $spo
     $pct = (float)$u['gb'] > 0 ? min(100, (float)$u['used_gb'] / (float)$u['gb'] * 100) : 0;
     $left = gg_days_left($u);
     $subUrl = gg_sub_url($u);
+    gg_security_headers();
     header('Content-Type: text/html; charset=utf-8');
     echo '<!DOCTYPE html><html lang="' . e($lang) . '" dir="' . $dir . '"><head><meta charset="utf-8">';
     echo '<meta name="viewport" content="width=device-width,initial-scale=1">';
@@ -374,13 +467,15 @@ function gg_render_sub_page(array $u, string $state, array $configs, ?array $spo
         gg_counter('sponsor_views');
         echo '<a class="sponsor-card" href="?sponsor_click=1" target="_blank" rel="noopener nofollow">';
         echo '<span class="sponsor-label">' . ($lang === 'fa' ? 'اسپانسر' : 'Sponsor') . '</span>';
-        if (!empty($sponsor['image'])) { echo '<img src="' . e($sponsor['image']) . '" alt="" referrerpolicy="no-referrer" loading="lazy">'; }
+        $sponsorImg = gg_https_url($sponsor['image'] ?? '');
+        if ($sponsorImg !== '') { echo '<img src="' . e($sponsorImg) . '" alt="" referrerpolicy="no-referrer" loading="lazy">'; }
         echo '<strong>' . e($sponsor['name']) . '</strong><span>' . e($sponsor['text']) . '</span></a>';
-        echo '<form method="post" action="?report=1" class="report-form"><button class="link-btn" type="submit">'
+        echo '<form method="post" action="?report=1" class="report-form"><input type="hidden" name="csrf" value="' . gg_csrf() . '"><button class="link-btn" type="submit">'
             . ($lang === 'fa' ? 'گزارش اسپانسر نامناسب' : 'Report this sponsor') . '</button></form>';
     }
-    if (!empty($STORE['settings']['support_url'])) {
-        echo '<a class="btn support" href="' . e($STORE['settings']['support_url']) . '" target="_blank" rel="noopener nofollow">'
+    $supportUrl = gg_https_url($STORE['settings']['support_url'] ?? '');
+    if ($supportUrl !== '') {
+        echo '<a class="btn support" href="' . e($supportUrl) . '" target="_blank" rel="noopener nofollow">'
             . ($lang === 'fa' ? 'حمایت از اینترنت آزاد' : 'Support free internet') . '</a>';
     }
     echo '<p class="muted small">' . e(t('shared_note')) . '</p>';
@@ -411,6 +506,7 @@ function gg_agent_auth(string $needScope): ?array {
 }
 function gg_handle_api(string $what): void {
     global $STORE;
+    gg_security_headers();
     header('Content-Type: application/json; charset=utf-8');
     $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
     $tok = gg_agent_auth($method === 'GET' ? 'read' : 'write');
@@ -459,21 +555,26 @@ function gg_handle_misc(): bool {
     global $STORE;
     if (isset($_GET['sponsor_click'])) {
         $s = gg_sponsor_now();
-        if ($s && preg_match('#^https://#', (string)$s['url'])) {
+        $sponsorUrl = $s ? gg_https_url($s['url'] ?? '') : '';
+        if ($sponsorUrl !== '') {
             gg_counter('sponsor_clicks');
-            header('Location: ' . $s['url']);
+            header('Referrer-Policy: no-referrer');
+            header('Location: ' . $sponsorUrl);
         } else { http_response_code(404); echo 'no sponsor'; }
         return true;
     }
     if (isset($_GET['report']) && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
+        if (!gg_csrf_ok()) { http_response_code(403); echo 'bad request'; return true; }
         gg_counter('reports');
         gg_log('اسپانسر توسط بازدیدکننده گزارش شد');
         gg_persist();
+        gg_security_headers();
         header('Content-Type: text/html; charset=utf-8');
         echo '<meta charset="utf-8"><p>گزارش ثبت شد. ممنون. / Report recorded. Thank you.</p>';
         return true;
     }
     if (isset($_GET['rescue_ping']) && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
+        gg_security_headers();
         header('Content-Type: application/json');
         $token = (string)($_POST['token'] ?? '');
         $r = $STORE['rescue'];
@@ -500,6 +601,7 @@ function gg_handle_action(): void {
     $page = (string)($_POST['page'] ?? 'dashboard');
 
     if ($action === 'setup') {
+        if (!gg_csrf_ok()) { gg_flash('درخواست نامعتبر (CSRF). دوباره تلاش کن.', 'err'); gg_redirect('setup'); }
         if (!empty($STORE['admin']['hash'])) { gg_flash('قبلاً نصب شده است.', 'err'); gg_redirect('dashboard'); }
         $pass = (string)($_POST['password'] ?? '');
         if (strlen($pass) < 8) { gg_flash('رمز حداقل ۸ حرف باشد.', 'err'); gg_redirect('setup'); }
@@ -513,24 +615,25 @@ function gg_handle_action(): void {
         }
         gg_log('پنل نصب شد (Grandgetta C بتا)');
         gg_persist();
+        session_regenerate_id(true);
+        unset($_SESSION['csrf']);
         $_SESSION['admin'] = true;
+        $_SESSION['seen'] = time();
         gg_flash('نصب شد. حالا هدف پنل را انتخاب کن.');
         gg_redirect('goal');
     }
     if ($action === 'login') {
+        if (!gg_csrf_ok()) { gg_flash('درخواست نامعتبر (CSRF). دوباره تلاش کن.', 'err'); gg_redirect('login'); }
         $ip = $_SERVER['REMOTE_ADDR'] ?? '?';
-        $fails = array_filter($STORE['login_fails'], function ($f) use ($ip) {
-            return $f['ip'] === $ip && time() - (int)$f['t'] < 900;
-        });
-        if (count($fails) >= 8) { gg_flash('تلاش زیاد؛ ۱۵ دقیقه صبر کن.', 'err'); gg_redirect('login'); }
+        if (!gg_login_gate($ip)) { gg_flash('تلاش زیاد؛ ۱۵ دقیقه صبر کن.', 'err'); gg_redirect('login'); }
         if (!empty($STORE['admin']['hash']) && password_verify((string)($_POST['password'] ?? ''), (string)$STORE['admin']['hash'])) {
-            $_SESSION['admin'] = true;
+            gg_login_gate_clear($ip);
             session_regenerate_id(true);
+            unset($_SESSION['csrf']);
+            $_SESSION['admin'] = true;
+            $_SESSION['seen'] = time();
             gg_redirect(empty($STORE['settings']['goal']) ? 'goal' : 'dashboard');
         }
-        $STORE['login_fails'][] = ['ip' => $ip, 't' => time()];
-        $STORE['login_fails'] = array_slice($STORE['login_fails'], -100);
-        gg_persist();
         gg_flash('رمز اشتباه است.', 'err');
         gg_redirect('login');
     }
@@ -540,6 +643,9 @@ function gg_handle_action(): void {
     switch ($action) {
         case 'logout':
             $_SESSION = [];
+            $params = session_get_cookie_params();
+            setcookie(session_name(), '', time() - 42000, $params['path'],
+                $params['domain'] ?? '', !empty($params['secure']), !empty($params['httponly']));
             session_destroy();
             header('Location: ?page=login');
             exit;
@@ -667,7 +773,7 @@ function gg_handle_action(): void {
             }
             $url = trim((string)($_POST['url'] ?? ''));
             $img = trim((string)($_POST['image'] ?? ''));
-            if (($url !== '' && !preg_match('#^https://#', $url)) || ($img !== '' && !preg_match('#^https://#', $img))) {
+            if (($url !== '' && gg_https_url($url) === '') || ($img !== '' && gg_https_url($img) === '')) {
                 gg_flash('لینک و عکس اسپانسر فقط https.', 'err'); gg_redirect('sponsor');
             }
             $id = (string)($_POST['id'] ?? '');
@@ -774,8 +880,7 @@ function gg_handle_action(): void {
             $STORE['settings']['title'] = trim((string)($_POST['title'] ?? '')) ?: 'Grandgetta C';
             $STORE['settings']['lang'] = in_array($_POST['lang'] ?? '', ['fa', 'en', 'ru'], true) ? $_POST['lang'] : 'fa';
             $STORE['settings']['theme'] = in_array($_POST['theme'] ?? '', ['light', 'dark'], true) ? $_POST['theme'] : 'light';
-            $support = trim((string)($_POST['support_url'] ?? ''));
-            $STORE['settings']['support_url'] = preg_match('#^https://#', $support) ? $support : '';
+            $STORE['settings']['support_url'] = gg_https_url($_POST['support_url'] ?? '');
             foreach (array_keys($STORE['settings']['modules']) as $m) {
                 $STORE['settings']['modules'][$m] = !empty($_POST['module_' . $m]);
             }
@@ -785,10 +890,17 @@ function gg_handle_action(): void {
             gg_redirect('settings');
         case 'password_change':
             $new = (string)($_POST['password'] ?? '');
+            if (!password_verify((string)($_POST['current_password'] ?? ''), (string)$STORE['admin']['hash'])) {
+                gg_flash('رمز فعلی اشتباه است.', 'err'); gg_redirect('settings');
+            }
             if (strlen($new) < 8) { gg_flash('رمز حداقل ۸ حرف باشد.', 'err'); gg_redirect('settings'); }
             $STORE['admin']['hash'] = password_hash($new, PASSWORD_DEFAULT);
             gg_log('رمز مدیر عوض شد');
             gg_persist();
+            session_regenerate_id(true);
+            unset($_SESSION['csrf']);
+            $_SESSION['admin'] = true;
+            $_SESSION['seen'] = time();
             gg_flash('رمز عوض شد.');
             gg_redirect('settings');
         case 'backup_import':
@@ -805,6 +917,23 @@ function gg_handle_action(): void {
             $hash = $STORE['admin']['hash'];
             $STORE = array_replace_recursive(gg_defaults(), $data);
             $STORE['admin']['hash'] = $hash; // رمز فعلی می‌ماند
+            // Imported values get the same validation as save-time ones;
+            // a crafted backup must not plant javascript: hrefs etc.
+            $STORE['settings']['support_url'] = gg_https_url($STORE['settings']['support_url'] ?? '');
+            $STORE['settings']['theme'] = in_array($STORE['settings']['theme'] ?? '', ['light', 'dark'], true)
+                ? $STORE['settings']['theme'] : 'light';
+            $STORE['settings']['lang'] = in_array($STORE['settings']['lang'] ?? '', ['fa', 'en', 'ru'], true)
+                ? $STORE['settings']['lang'] : 'fa';
+            $STORE['settings']['title'] = is_string($STORE['settings']['title'] ?? null)
+                ? $STORE['settings']['title'] : 'Grandgetta C';
+            if (is_array($STORE['sponsors'] ?? null)) {
+                foreach ($STORE['sponsors'] as &$sp) {
+                    if (!is_array($sp)) { $sp = []; continue; }
+                    $sp['url'] = gg_https_url($sp['url'] ?? '');
+                    $sp['image'] = gg_https_url($sp['image'] ?? '');
+                }
+                unset($sp);
+            }
             gg_log('پشتیبان بازیابی شد');
             gg_persist();
             gg_flash('پشتیبان بازیابی شد؛ رمز مدیر فعلی حفظ شد.');
@@ -879,9 +1008,8 @@ function gg_layout_start(string $page, string $title): void {
     $lang = gg_lang();
     $dir = $lang === 'fa' ? 'rtl' : 'ltr';
     $theme = $STORE['settings']['theme'] ?? 'light';
+    gg_security_headers();
     header('Content-Type: text/html; charset=utf-8');
-    header('X-Content-Type-Options: nosniff');
-    header('Referrer-Policy: no-referrer');
     echo '<!DOCTYPE html><html lang="' . e($lang) . '" dir="' . $dir . '" data-theme="' . e($theme) . '"><head><meta charset="utf-8">';
     echo '<meta name="viewport" content="width=device-width,initial-scale=1">';
     echo '<title>' . e($title) . ' — ' . e($STORE['settings']['title']) . ' (' . e(t('beta')) . ')</title>';
@@ -938,7 +1066,7 @@ function gg_page_setup(): void {
         . '<div><strong>Grandgetta C</strong> <span class="beta-badge">' . e(t('beta')) . '</span>'
         . '<div class="muted small">نسخهٔ هاست اشتراکی cPanel · ' . GG_VERSION . '</div></div></div>';
     echo '<h1>نصب پنل</h1><p class="muted">' . e(t('shared_note')) . '</p>';
-    echo '<form method="post"><input type="hidden" name="action" value="setup">';
+    echo '<form method="post"><input type="hidden" name="csrf" value="' . gg_csrf() . '"><input type="hidden" name="action" value="setup">';
     echo '<label>نام پنل<input name="title" value="Grandgetta C" required></label>';
     echo '<label>رمز مدیر (حداقل ۸ حرف)<input type="password" name="password" required minlength="8" autocomplete="new-password"></label>';
     echo '<label class="check"><input type="checkbox" name="demo" value="1" checked> کاربر نمونهٔ دمو بساز</label>';
@@ -952,7 +1080,7 @@ function gg_page_login(): void {
         . '<div><strong>' . e($STORE['settings']['title']) . '</strong> <span class="beta-badge">' . e(t('beta')) . '</span>'
         . '<div class="muted small">Grandgetta C · cPanel</div></div></div>';
     echo '<h1>' . e(t('login')) . '</h1>';
-    echo '<form method="post"><input type="hidden" name="action" value="login">';
+    echo '<form method="post"><input type="hidden" name="csrf" value="' . gg_csrf() . '"><input type="hidden" name="action" value="login">';
     echo '<label>' . e(t('password')) . '<input type="password" name="password" required autocomplete="current-password"></label>';
     echo '<button class="btn primary big" type="submit">' . e(t('login')) . '</button></form></div>';
     gg_layout_end();
@@ -1197,7 +1325,7 @@ function gg_page_vpngate(): void {
         echo '<div class="table-wrap"><table><thead><tr><th>کشور</th><th>میزبان</th><th>پینگ</th><th>نشست</th><th>فایل</th></tr></thead><tbody>';
         foreach ($list as $i => $v) {
             echo '<tr><td>' . e($v['country']) . '</td><td dir="ltr">' . e($v['host']) . '</td><td>' . e($v['ping']) . '</td><td>' . e($v['sessions']) . '</td>';
-            echo '<td><a class="btn small" href="?vpngate_ovpn=' . $i . '">دانلود .ovpn</a></td></tr>';
+            echo '<td><a class="btn small" href="?vpngate_ovpn=' . $i . '&csrf=' . gg_csrf() . '">دانلود .ovpn</a></td></tr>';
         }
         echo '</tbody></table></div>';
     }
@@ -1352,6 +1480,7 @@ function gg_page_settings(): void {
         . e(gg_goals()[$s['goal'] ?? '']['fa'] ?? 'انتخاب نشده') . '</strong></p>'
         . '<a class="btn" href="?page=goal">تغییر هدف</a></section>';
     echo '<section class="card"><h2>رمز مدیر</h2>' . gg_form_open('password_change', 'settings')
+        . '<label>رمز فعلی<input type="password" name="current_password" required autocomplete="current-password"></label>'
         . '<label>رمز جدید<input type="password" name="password" minlength="8" required autocomplete="new-password"></label>'
         . '<button class="btn" type="submit">عوض کن</button></form></section>';
     gg_layout_end();
@@ -1360,7 +1489,7 @@ function gg_page_backup(): void {
     gg_layout_start('backup', t('backup'));
     echo '<h1>' . e(t('backup')) . '</h1>';
     echo '<section class="card"><h2>گرفتن پشتیبان</h2><p class="muted">همهٔ کاربران، مسیرها، اسپانسرها و تنظیمات در یک فایل JSON. فایل پشتیبان مثل رمز عبور است؛ جایی امن نگهش دار.</p>'
-        . '<a class="btn primary" href="?backup_download=1">دانلود پشتیبان</a></section>';
+        . '<a class="btn primary" href="?backup_download=1&csrf=' . gg_csrf() . '">دانلود پشتیبان</a></section>';
     echo '<section class="card"><h2>بازیابی</h2><p class="muted">رمز مدیر فعلی حفظ می‌شود و بقیه از فایل می‌آید.</p>'
         . '<form method="post" enctype="multipart/form-data"><input type="hidden" name="csrf" value="' . gg_csrf() . '">'
         . '<input type="hidden" name="action" value="backup_import"><input type="hidden" name="page" value="backup">'
@@ -1416,7 +1545,10 @@ if (gg_handle_misc()) { exit; }
 if (isset($_GET['sub'])) { gg_handle_sub((string)$_GET['sub']); }
 if (isset($_GET['api'])) { gg_handle_api((string)$_GET['api']); }
 if (isset($_GET['vpngate_ovpn'])) {
-    if (!gg_is_admin()) { http_response_code(403); exit; }
+    if (!gg_is_admin() || !hash_equals(gg_csrf(), (string)($_GET['csrf'] ?? ''))) {
+        http_response_code(403); exit;
+    }
+    gg_security_headers();
     $list = $_SESSION['vpngate'] ?? [];
     $i = (int)$_GET['vpngate_ovpn'];
     if (!isset($list[$i])) { http_response_code(404); exit; }
@@ -1426,7 +1558,10 @@ if (isset($_GET['vpngate_ovpn'])) {
     exit;
 }
 if (isset($_GET['backup_download'])) {
-    if (!gg_is_admin()) { http_response_code(403); exit; }
+    if (!gg_is_admin() || !hash_equals(gg_csrf(), (string)($_GET['csrf'] ?? ''))) {
+        http_response_code(403); exit;
+    }
+    gg_security_headers();
     $copy = $STORE;
     unset($copy['admin']['hash'], $copy['login_fails']);
     header('Content-Type: application/json');
