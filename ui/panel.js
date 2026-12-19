@@ -112,6 +112,7 @@ const GOALS = {
   seller:   { label: "فروشنده", preset: "full", scales: ["تا ۱۰۰ نفر", "تا ۵۰۰ نفر", "تا ۳۰۰۰ نفر"] },
   reseller: { label: "نماینده / ری‌سلر", preset: "full", scales: ["تا ۵۰۰ نفر", "تا ۱۰۰۰ نفر", "تا ۳۰۰۰ نفر"] },
   pro:      { label: "حرفه‌ای", preset: "full", scales: ["تا ۱۰۰ نفر", "تا ۱۰۰۰ نفر", "تا ۳۰۰۰ نفر"] },
+  custom:   { label: "سفارشی", preset: "full", scales: ["تا ۱۰ نفر", "تا ۱۰۰ نفر", "بیشتر"] },
 };
 function applyGoal(goal) {
   if (!GOALS[goal]) return;
@@ -137,7 +138,8 @@ function initGoal() {
     team: "چند نفر ثابت؛ ساده، بدون بخش فروش",
     seller: "اشتراک می‌فروشم؛ اسپانسر و درآمد کامل",
     reseller: "چند سرور و کاربر زیاد؛ کامل",
-    pro: "همهٔ ماژول‌ها و تنظیمات فنی" };
+    pro: "همهٔ ماژول‌ها و تنظیمات فنی",
+    custom: "خودم ماژول‌ها را یکی‌یکی روشن و خاموش می‌کنم" };
   const goalDetail = (g) => {
     const full = GOALS[g].preset === "full";
     const items = [
@@ -548,12 +550,14 @@ function vpngateSection() {
   [["JP","ژاپن"],["KR","کرهٔ جنوبی"],["CA","کانادا"],["US","آمریکا"],["DE","آلمان"],["GB","انگلیس"],["FR","فرانسه"],["NL","هلند"],["TH","تایلند"],["VN","ویتنام"]].forEach(([code, name]) => {
     const o = element("option", name); o.value = code; select.append(o);
   });
-  const on = element("button", "فعال‌سازی خودکار با یک کلیک"); on.type = "button";
-  const off = element("button", "خاموش کن"); off.type = "button";
+  const on = element("button", "", "btn btn-primary"); on.type = "button";
+  on.append(svgIcon("zap"), element("span", "فعال‌سازی خودکار با یک کلیک"));
+  const off = element("button", "", "btn btn-ghost"); off.type = "button";
+  off.append(svgIcon("power"), element("span", "خاموش کن"));
   const status = element("p", "وضعیت: —"); status.id = "vpngate-status";
-  const risks = element("p", "⚠️ ریسک امنیتی: داوطلب مقصد و متادیتای ترافیک و متن رمزنشده را می‌بیند و می‌تواند بدخواه باشد؛ برای کار حساس (بانک، حساب اصلی، رمز) استفاده نکن. توجه: مسیریابی کانفیگ‌های کاربران به این تونل و Kill Switch هنوز پیاده‌سازی و اثبات نشده‌اند؛ فعلاً فقط اتصال و تأیید خروجی انجام می‌شود، پس روی آن برای ترافیک حساس حساب نکن.");
+  const risks = element("p", "ریسک امنیتی: داوطلب مقصد و متادیتای ترافیک و متن رمزنشده را می‌بیند و می‌تواند بدخواه باشد؛ برای کار حساس (بانک، حساب اصلی، رمز) استفاده نکن. توجه: مسیریابی کانفیگ‌های کاربران به این تونل و Kill Switch هنوز پیاده‌سازی و اثبات نشده‌اند؛ فعلاً فقط اتصال و تأیید خروجی انجام می‌شود، پس روی آن برای ترافیک حساس حساب نکن.");
   const star = element("p", "");
-  const link = element("a", "⭐ اگر Grandgetta به کارت آمد، در GitHub استار بده");
+  const link = element("a", "اگر Grandgetta به کارت آمد، در GitHub استار بده");
   link.href = "https://github.com/tastk90/grandgetta";
   link.target = "_blank"; link.rel = "noopener";
   star.append(link);
@@ -561,13 +565,14 @@ function vpngateSection() {
     const v = data?.vpngate || {};
     status.textContent = v.connecting ? "وضعیت: در حال اتصال و تأیید…"
       : v.last_error ? `وضعیت: خطا — ${v.last_error}`
-      : v.running ? `وضعیت: وصل — خروجی ${v.exit_ip || "—"} (${v.isp || "—"}) ${v.residential ? "· خانگیِ تأییدشده ✅" : "· خانگی تأیید نشده"}`
+      : v.running ? `وضعیت: وصل — خروجی ${v.exit_ip || "—"} (${v.isp || "—"}) ${v.residential ? "· خانگیِ تأییدشده" : "· خانگی تأیید نشده"}`
       : "وضعیت: خاموش";
   };
   const poll = () => request("/api/vpngate").then(show, () => {});
   on.addEventListener("click", () => vpngatePost("/api/vpngate/enable", { country: select.value }).then(show, poll));
   off.addEventListener("click", () => vpngatePost("/api/vpngate/disable").then(show, poll));
-  box.append(title, hint, select, on, off, status, risks, star);
+  const vgActions = element("div", "", "res-actions"); vgActions.append(on, off);
+  box.append(title, hint, select, vgActions, status, risks, star);
   document.getElementById("vpngate-slot")?.replaceChildren(box);
   poll();
   setInterval(() => { if (!document.hidden) poll(); }, 10000);
@@ -768,51 +773,137 @@ function adsSection() {
 }
 adsSection();
 // --- Proxy outbound (SOCKS5 / HTTP, automatic test) ---
+function svgIcon(name, cls) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("class", cls || "ic"); svg.setAttribute("aria-hidden", "true");
+  const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+  use.setAttribute("href", "#i-" + name); svg.append(use); return svg;
+}
 function proxySection() {
   if (!dashboard || byId("proxy")) return;
-  const box = element("section", "", "card");
-  box.id = "proxy";
-  const title = element("h2", "پروکسی خروجی (SOCKS5 / HTTP)");
-  const hint = element("p", "پروکسی را بچسبان؛ پنل خودش تست ترافیک واقعی می‌گیرد و فقط وقتی خروجی واقعاً خانگی تأیید شد برچسب «خانگی» می‌دهد. برای آی‌پی ثابت، پروکسی Static ISP یا Sticky بگیر، نه چرخشی.");
+  const box = element("section", "", "card res-card");
+  box.id = "proxy"; box.dataset.state = "off";
+  // Header: icon tile + title/sub + live status pill
+  const head = element("div", "", "res-head");
+  const tile = element("div", "", "res-tile"); tile.append(svgIcon("home"));
+  const headTx = element("div", "", "res-head-tx");
+  headTx.append(element("h2", "آی‌پی خانگی پولی"),
+    element("p", "پروکسی residential خودت را وصل کن؛ Grandgetta رایگان است، پولی فقط اکانت پروکسی توست."));
+  const pill = element("span", "تنظیم نشده", "pill res-pill"); pill.id = "proxy-pill";
+  head.append(tile, headTx, pill);
+  // Signature route strip: server -> home proxy -> internet
+  const route = element("div", "", "res-route"); route.setAttribute("aria-hidden", "true");
+  const node = (icon, label, cls) => {
+    const n = element("div", "", "res-node" + (cls ? " " + cls : ""));
+    const c = element("div", "", "res-node-c"); c.append(svgIcon(icon));
+    n.append(c, element("span", label)); return n;
+  };
+  const wire = () => element("div", "", "res-wire");
+  route.append(node("server", "سرور تو"), wire(),
+    node("home", "پروکسی خانگی", "mid"), wire(), node("globe", "اینترنت"));
+  // Status card
+  const statusCard = element("div", "", "res-status");
+  const dot = element("span", "", "dot res-dot");
+  const statusTx = element("div", "", "res-status-tx");
+  const status = element("p", "در حال بررسی وضعیت…", "res-status-main"); status.id = "proxy-status";
+  const meta = element("div", "", "res-meta"); meta.id = "proxy-meta";
+  statusTx.append(status, meta);
+  statusCard.append(dot, statusTx);
+  // Three short steps, not a wall of text
+  const steps = element("ol", "", "res-steps");
+  [["پروکسی بگیر", "از فروشندهٔ خودت یک residential (SOCKS5 یا HTTP) بگیر؛ برای آی‌پی ثابت Static ISP یا Sticky، نه چرخشی."],
+   ["بچسبان و تست کن", "مشخصات را با هر فرمتی بچسبان؛ پنل از داخل پروکسی خروجی واقعی را بررسی می‌کند."],
+   ["فقط خانگیِ تأییدشده", "برچسب «خانگی» فقط بعد از تأیید ISP خانگی می‌آید؛ پروکسی قطع شود کانفیگ بسته می‌ماند، نه آی‌پی سرور."]]
+   .forEach(([t, d], i) => {
+     const li = element("li", "", "res-step");
+     li.append(element("span", ["۱", "۲", "۳"][i], "res-step-n"),
+       (() => { const w = element("div", ""); w.append(element("b", t), element("span", d)); return w; })());
+     steps.append(li);
+   });
+  // Form with real labels
+  const form = element("div", "", "res-form");
+  const field = (label, input, cls) => {
+    const w = element("label", "", "res-field" + (cls ? " " + cls : ""));
+    w.append(element("span", label), input); return w;
+  };
   const input = document.createElement("input");
   input.id = "proxy-input"; input.type = "password";
   input.placeholder = "socks5://user:pass@host:port";
-  input.autocomplete = "off"; input.dir = "ltr";
+  input.autocomplete = "off"; input.dir = "ltr"; input.spellcheck = false;
   const country = document.createElement("input");
-  country.id = "proxy-country"; country.placeholder = "کشور مورد انتظار (اختیاری، مثل JP)";
-  country.maxLength = 2; country.dir = "ltr";
+  country.id = "proxy-country"; country.placeholder = "JP";
+  country.maxLength = 2; country.dir = "ltr"; country.autocomplete = "off";
   const adLabel = document.createElement("select");
   adLabel.id = "proxy-ad-label";
-  [["تبلیغ", "برچسب تبلیغ: تبلیغ"], ["اسپانسر", "برچسب تبلیغ: اسپانسر"], ["", "بدون برچسب تبلیغ"]].forEach(([value, name]) => {
+  [["تبلیغ", "تبلیغ"], ["اسپانسر", "اسپانسر"], ["", "بدون برچسب"]].forEach(([value, name]) => {
     const o = element("option", name); o.value = value; adLabel.append(o);
   });
-  const on = element("button", "تست و فعال‌سازی خودکار"); on.type = "button";
-  const test = element("button", "تست دوباره"); test.type = "button";
-  const off = element("button", "خاموش کن"); off.type = "button";
-  const remove = element("button", "حذف پروکسی"); remove.type = "button";
-  const status = element("p", "وضعیت: —"); status.id = "proxy-status";
-  const risks = element("p", "⚠️ ریسک امنیتی: صاحب پروکسی مقصد و متادیتای ترافیک و متن رمزنشده را می‌بیند؛ پروکسی رایگانِ غریبه‌ها می‌تواند شنود کند و برای بانک و حساب اصلی ممنوع است. پنل خودش از فهرست‌های رایگان پروکسی برنمی‌دارد؛ فقط پروکسی‌ای را که خودت چسبانده‌ای تست می‌کند. اگر تست شکست بخورد، خروجی خودکار خاموش می‌شود. مسیریابی کانفیگ‌های کاربران به این پروکسی هنوز اثبات نشده است. تبلیغ هم در اسم کانفیگ و اشتراک و پنل با برچسب انتخابی تو («تبلیغ» یا «اسپانسر») نشان داده می‌شود.");
-  const star = element("p", "");
-  const link = element("a", "⭐ اگر Grandgetta به کارت آمد، در GitHub استار بده");
-  link.href = "https://github.com/tastk90/grandgetta";
-  link.target = "_blank"; link.rel = "noopener";
-  star.append(link);
+  form.append(field("مشخصات پروکسی — هر فرمتی که فروشنده داده", input, "full"),
+    field("کشور مورد انتظار (اختیاری)", country),
+    field("برچسب تبلیغ در کانفیگ", adLabel));
+  // Actions: one primary, quiet secondaries, danger separated
+  const actions = element("div", "", "res-actions");
+  const mkBtn = (icon, text, cls) => {
+    const b = element("button", "", "btn " + cls); b.type = "button";
+    b.append(svgIcon(icon), element("span", text)); return b;
+  };
+  const on = mkBtn("zap", "تست و فعال‌سازی", "btn-primary res-main-btn");
+  const test = mkBtn("pulse", "تست دوباره", "btn-ghost");
+  const off = mkBtn("power", "خاموش کن", "btn-ghost");
+  const remove = mkBtn("trash", "حذف", "btn-danger");
+  const spacer = element("div", "", "res-spacer");
+  actions.append(on, test, spacer, off, remove);
+  // Risk callout + star, SVG not emoji
+  const risks = element("div", "", "res-risk");
+  risks.append(svgIcon("shield"),
+    element("p", "صاحب پروکسی مقصد و متن رمزنشده را می‌بیند؛ پروکسی رایگانِ غریبه‌ها برای بانک و حساب اصلی ممنوع است. رمز فقط روی همین سرور با دسترسی محدود می‌ماند و در پنل نشان داده نمی‌شود."));
+  const star = element("a", "", "res-star");
+  star.href = "https://github.com/tastk90/grandgetta";
+  star.target = "_blank"; star.rel = "noopener";
+  star.append(svgIcon("star"), element("span", "اگر Grandgetta به کارت آمد، در GitHub استار بده"));
+  const chip = (label, value) => {
+    const c = element("span", "", "chip");
+    c.append(element("span", label + " "), element("b", value)); return c;
+  };
   const show = (data) => {
     const v = data?.proxy || {};
     if (v.ad_label !== undefined) adLabel.value = v.ad_label || "";
-    status.textContent = v.last_error && !v.enabled ? `وضعیت: خطا — ${v.last_error}`
-      : v.enabled ? `وضعیت: فعال — خروجی ${v.exit_ip || "—"} (${v.isp || "—"}) ${v.residential ? "· خانگیِ تأییدشده ✅" : "· خانگی تأیید نشده"}`
-      : v.host ? "وضعیت: ذخیره شده ولی خاموش"
-      : "وضعیت: پروکسی‌ای تنظیم نشده";
+    const state = v.enabled ? "on" : v.host ? "saved" : v.last_error ? "err" : "off";
+    box.dataset.state = state;
+    pill.className = "pill res-pill" + (state === "on" ? " ok" : state === "err" ? " err" : state === "saved" ? " warn" : "");
+    pill.textContent = state === "on" ? (v.residential ? "خانگیِ تأییدشده" : "فعال — خانگی تأیید نشده")
+      : state === "saved" ? "ذخیره‌شده، خاموش" : state === "err" ? "خطا" : "تنظیم نشده";
+    status.textContent = state === "on" ? "کانفیگ خانگی فقط از این پروکسی بیرون می‌رود"
+      : state === "saved" ? "کانفیگ خانگی بسته است و از آی‌پی سرور نمی‌رود"
+      : state === "err" ? `خطا — ${v.last_error}`
+      : "هنوز پروکسی‌ای وصل نیست؛ مشخصات را بچسبان و تست کن";
+    meta.replaceChildren(...[
+      v.exit_ip ? chip("خروجی", v.exit_ip) : null,
+      v.isp ? chip("ISP", v.isp) : null,
+      v.country ? chip("کشور", v.country) : null,
+      v.host ? chip("پروکسی", v.host) : null,
+    ].filter(Boolean));
+    test.disabled = !v.host; off.disabled = !v.enabled; remove.disabled = !v.host;
   };
   const poll = () => request("/api/proxy").then(show, () => {});
-  on.addEventListener("click", () => vpngatePost("/api/proxy/enable", {
-    proxy: input.value, country: country.value.trim(), ad_label: adLabel.value,
-  }).then((d) => { input.value = ""; show(d); }, poll));
-  test.addEventListener("click", () => vpngatePost("/api/proxy/test").then(show, poll));
-  off.addEventListener("click", () => vpngatePost("/api/proxy/disable").then(show, poll));
-  remove.addEventListener("click", () => vpngatePost("/api/proxy/remove").then(show, poll));
-  box.append(title, hint, input, country, adLabel, on, test, off, remove, status, risks, star);
+  const busy = (btn, fn) => async () => {
+    if (btn.disabled) return;
+    const label = btn.querySelector("span").textContent;
+    btn.disabled = true; btn.classList.add("is-busy");
+    btn.querySelector("span").textContent = "در حال انجام…";
+    try { show(await fn()); } catch { await poll(); }
+    btn.classList.remove("is-busy"); btn.querySelector("span").textContent = label;
+    poll();
+  };
+  on.addEventListener("click", busy(on, async () => {
+    const d = await vpngatePost("/api/proxy/enable", {
+      proxy: input.value, country: country.value.trim(), ad_label: adLabel.value });
+    input.value = ""; return d;
+  }));
+  test.addEventListener("click", busy(test, () => vpngatePost("/api/proxy/test")));
+  off.addEventListener("click", busy(off, () => vpngatePost("/api/proxy/disable")));
+  remove.addEventListener("click", busy(remove, () => vpngatePost("/api/proxy/remove")));
+  box.append(head, route, statusCard, steps, form, actions, risks, star);
   document.getElementById("proxy-slot")?.replaceChildren(box);
   poll();
 }
