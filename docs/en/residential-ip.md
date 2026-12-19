@@ -6,6 +6,12 @@ household connection, not a server. This page explains exactly how to
 get one, how to wire it into Grandgetta, and how to prove it is really
 residential before you label it that way.
 
+> **The Grandgetta rule:** an exit earns the “verified residential” label
+> only when real traffic through it has been tested, its country matches
+> your choice, its ISP is a household ISP and `hosting=false`. If any of
+> that is unknown, the label is “unverified” — never sold or advertised
+> as residential.
+
 ## Know the difference first
 
 - **Residential:** the exit is a household ISP. The destination sees a
@@ -15,8 +21,10 @@ residential before you label it that way.
 - **Rotating:** the IP changes per request or every few minutes. Bad for
   a subscription VPN; sites log users out mid-session.
 - No software turns a server IP residential. The exit must really be a
-  household connection; Grandgetta does not perform magic, it routes
-  your configs through that exit cleanly.
+  household connection. Grandgetta finds, connects and verifies the exit
+  in the panel; routing user-config traffic to it is not wired yet
+  (`not_routed_to_configs_yet`, `kill_switch=false`), so no
+  “never goes direct” claim is made until that path is tunnel-tested.
 
 ## Route 1: free, with VPNGate
 
@@ -28,8 +36,8 @@ owner can switch it off at any moment.
    not inside the panel).
 3. Check the exit IP: country, ISP and ASN must be residential and
    `hosting=false`. A datacenter exit does not count as "home".
-4. Hand the tunnel to Grandgetta as an outbound so the "home" config
-   exits through it; see "Wiring into Grandgetta" below.
+4. Verify it in the panel (exit IP, country, ISP, `hosting=false`);
+   see "Wiring into Grandgetta" below for the current routing state.
 5. Add a health check: when a volunteer dies, find another in the same
    country and verify again. Without this, your home config dies silently.
 
@@ -68,7 +76,9 @@ not fair to customers, and your home IP is exposed.
 
 ## Wiring into Grandgetta
 
-Grandgetta treats a residential exit like any other outbound:
+Today the panel connects and verifies the exit; routing user-config
+traffic to it is not wired yet (`not_routed_to_configs_yet`). The target
+wiring, once implemented and tunnel-tested, is:
 
 1. Bring the tunnel or gateway up on the same server that runs Grandgetta.
 2. Create a SOCKS5 or HTTP outbound with the gateway host, port,
