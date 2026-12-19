@@ -1,0 +1,9 @@
+# Grandgetta C BETA — cPanel / Apache
+Options -Indexes
+php_flag display_errors Off
+# Engine sessions: /engine/{session} -> engine.php/{session} (PATH_INFO)
+RewriteEngine On
+RewriteRule ^engine/(.*)$ engine.php/$1 [L,QSA]
+<FilesMatch "^(store\.json|.*\.lock)$">
+  Require all denied
+</FilesMatch>
