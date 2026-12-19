@@ -10,6 +10,14 @@
 //! a proxy they chose. A failed test auto-disables the
 //! outbound (kill-switch): selected configs stay blocked,
 //! they never fall back to a direct exit.
+//!
+//! Routing (paid residential): engine-sync writes a dedicated
+//! residential VLESS inbound (same panel users) whose routing
+//! rule sends traffic ONLY to this proxy outbound; when the
+//! proxy is disabled/failed/removed-after-configure, that
+//! inbound routes to blackhole/block — never to the direct
+//! server exit. Grandgetta itself stays fully free; "paid"
+//! is only the admin's own proxy account.
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
@@ -55,7 +63,10 @@ fn valid_host(h: &str) -> bool {
 }
 
 /// Parse `socks5://[user[:pass]@]host:port`, `http://...`,
-/// `host:port`, or `host:port:user:pass` (default socks5).
+/// `user:pass@host:port`, `host:port`, or
+/// `host:port:user:pass` (default socks5) — the paste formats
+/// paid residential providers hand out. Session/country
+/// markers inside the username are kept verbatim.
 pub fn parse_proxy(input: &str) -> Result<Proxy, String> {
     let s = input.trim();
     if s.is_empty() || s.chars().any(|c| c.is_control() || c == ' ') {
@@ -183,11 +194,12 @@ fn test_exit(root: &Path, p: &Proxy) -> Result<J, String> {
     }
     let cfg_path = d.join("curl.cfg");
     write_private(&cfg_path, cfg.as_bytes()).map_err(|e| e.to_string())?;
+    let exit_url = exit_check_url()?;
     let started = Instant::now();
     let out = Command::new(&curl)
-        .args(["-fsS", "--max-time", "20", "-K",
+        .args(["-fsS", "--max-time", "20", "--noproxy", "", "-K",
                cfg_path.to_str().unwrap_or(""),
-               "https://api.ipapi.is/"])
+               &exit_url])
         .output().map_err(|e| format!("curl failed: {e}"))?;
     let latency_ms = started.elapsed().as_millis() as f64;
     if !out.status.success() {
@@ -208,9 +220,76 @@ fn test_exit(root: &Path, p: &Proxy) -> Result<J, String> {
     ]))
 }
 
+/// Exit-check endpoint. Default is HTTPS ipapi.is; the env
+/// override exists for tests with a local mock and is only
+/// honored for https:// or loopback http:// (a plain-http
+/// remote endpoint would let the proxy forge the answer).
+fn exit_check_url() -> Result<String, String> {
+    match std::env::var("GAK_PROXY_EXIT_URL") {
+        Ok(u) if !u.is_empty() => {
+            let ok = u.starts_with("https://")
+                || u.starts_with("http://127.0.0.1")
+                || u.starts_with("http://localhost");
+            if ok { Ok(u) } else {
+                Err("GAK_PROXY_EXIT_URL must be https or loopback".into())
+            }
+        }
+        _ => Ok("https://api.ipapi.is/".into()),
+    }
+}
+
 fn now_secs() -> f64 {
     SystemTime::now().duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as f64).unwrap_or(0.0)
+}
+
+/// True when a proxy was ever configured (state file exists):
+/// engine-sync then keeps the residential inbound present but
+/// blocked while disabled, instead of dropping it to direct.
+pub fn configured(root: &Path) -> bool {
+    dir(root).join("state.json").exists()
+}
+
+/// The proxy engine-sync may route through: only when enabled
+/// (enabled is set only after a real traffic test passed).
+pub fn routed_proxy(root: &Path) -> Option<Proxy> {
+    let state = load_state(root);
+    if !state.get("enabled").map(|v| v.as_bool()).unwrap_or(false) {
+        return None;
+    }
+    proxy_from_state(&state)
+}
+
+pub fn xray_outbound(p: &Proxy, masked: bool) -> J {
+    let user = if p.username.is_empty() { Vec::new() } else {
+        vec![obj(vec![("user", J::s(&p.username)),
+            ("pass", J::s(if masked { "***" } else { &p.password }))])]
+    };
+    obj(vec![
+        ("tag", J::s("proxy-out")),
+        // Xray names it "socks", sing-box "socks5".
+        ("protocol", J::s(if p.protocol.starts_with("socks") { "socks" } else { "http" })),
+        ("settings", obj(vec![("servers", J::Arr(vec![obj(vec![
+            ("address", J::s(&p.host)),
+            ("port", J::Num(p.port as f64)),
+            ("users", J::Arr(user)),
+        ])]))])),
+    ])
+}
+
+pub fn singbox_outbound(p: &Proxy) -> J {
+    let mut fields = vec![
+        // sing-box outbound type is "socks" (version defaults 5).
+        ("type", J::s(if p.protocol.starts_with("socks") { "socks" } else { "http" })),
+        ("tag", J::s("proxy-out")),
+        ("server", J::s(&p.host)),
+        ("server_port", J::Num(p.port as f64)),
+    ];
+    if !p.username.is_empty() {
+        fields.push(("username", J::s(&p.username)));
+        fields.push(("password", J::s(&p.password)));
+    }
+    obj(fields)
 }
 
 /// Public status: password is never included.
@@ -222,21 +301,17 @@ pub fn status_json(root: &Path) -> String {
     out.set("password", J::s(""));
     out.set("curl_installed", J::Bool(which("curl").is_some()));
     if let Some(p) = proxy_from_state(&state) {
-        // Outbound template for Xray/sing-box, password masked:
-        // the real password stays server-side in state.json.
-        let user = if p.username.is_empty() { Vec::new() } else {
-            vec![obj(vec![("user", J::s(&p.username)), ("pass", J::s("***"))])]
-        };
-        out.set("outbound_xray", obj(vec![
-            ("tag", J::s("proxy-out")),
-            ("protocol", J::s(&p.protocol)),
-            ("settings", obj(vec![("servers", J::Arr(vec![obj(vec![
-                ("address", J::s(&p.host)),
-                ("port", J::Num(p.port as f64)),
-                ("users", J::Arr(user)),
-            ])]))])),
-        ]));
+        // Password masked; the real one stays in state.json.
+        out.set("outbound_xray", xray_outbound(&p, true));
     }
+    let enabled = state.get("enabled").map(|v| v.as_bool()).unwrap_or(false);
+    out.set("routing", J::s(if enabled {
+        "residential_inbound_to_proxy_out"
+    } else if configured(root) {
+        "residential_inbound_blocked_fail_closed"
+    } else {
+        "not_configured"
+    }));
     obj(vec![("ok", J::Bool(true)), ("proxy", out)]).render()
 }
 
@@ -256,6 +331,7 @@ fn enable(root: &Path, body: &str) -> Result<String, (u16, String)> {
     }
     let mut state = obj(vec![
         ("enabled", J::Bool(false)),
+        // Xray names it "socks", sing-box "socks5".
         ("protocol", J::s(&p.protocol)),
         ("host", J::s(&p.host)),
         ("port", J::Num(p.port as f64)),
@@ -263,12 +339,13 @@ fn enable(root: &Path, body: &str) -> Result<String, (u16, String)> {
         ("password", J::s(&p.password)),
         ("expected_country", J::s(&country)),
         ("ad_label", J::s(ad_label)),
-        // Honest: outbound template only, engine routing is not
-        // auto-wired, so no kill-switch claim is made.
-        ("kill_switch", J::Bool(false)),
-        ("kill_switch_proven", J::Bool(false)),
-        ("scope", J::s("outbound_template_not_routed")),
-        ("routing", J::s("not_routed_to_configs_yet")),
+        // engine-sync routes the residential inbound only to
+        // proxy-out; disabled/failed => blackhole, never direct.
+        // Applied on next engine-sync / panel regen; the running
+        // engine still needs its normal reload to pick it up.
+        ("kill_switch", J::Bool(true)),
+        ("scope", J::s("paid_residential_proxy")),
+        ("routing", J::s("residential_inbound_blocked_fail_closed")),
         ("dns", J::s("socks5h_remote_dns_in_test")),
         ("residential", J::Bool(false)),
     ]);
@@ -279,6 +356,7 @@ fn enable(root: &Path, body: &str) -> Result<String, (u16, String)> {
                 .map(|v| v.as_str().to_string()).unwrap_or_default();
             let residential = is_residential(hosting, &exit_country, &country);
             state.set("enabled", J::Bool(true));
+            state.set("routing", J::s("residential_inbound_to_proxy_out"));
             state.set("residential", J::Bool(residential));
             state.set("verified_at", J::Num(now_secs()));
             for k in ["exit_ip", "exit_country", "isp", "hosting",
@@ -357,13 +435,20 @@ mod tests {
         assert_eq!((p.protocol.as_str(), p.username.as_str()), ("socks5", "user"));
         let p = parse_proxy("socks5h://u%40x:p%3Aw@h.example:9").unwrap();
         assert_eq!((p.username.as_str(), p.password.as_str()), ("u@x", "p:w"));
+        // Paid-provider paste formats.
+        let p = parse_proxy("user-country-JP-session-abc:secret@gate.example.com:7777").unwrap();
+        assert_eq!((p.protocol.as_str(), p.username.as_str(), p.port),
+                   ("socks5", "user-country-JP-session-abc", 7777));
+        let p = parse_proxy("http://user:pass@1.2.3.4:8080/").unwrap();
+        assert_eq!(p.protocol, "http");
     }
 
     #[test]
     fn parse_rejects() {
         for bad in ["", "socks5://host", "socks5://host:0",
                     "socks5://host:99999", "ftp://host:21",
-                    "socks5://ho st:1080", "socks5://-bad:1080"] {
+                    "socks5://ho st:1080", "socks5://-bad:1080",
+                    "https://host:443", "socks5://host:1080/path"] {
             assert!(parse_proxy(bad).is_err(), "{bad}");
         }
     }
@@ -378,5 +463,42 @@ mod tests {
         assert!(valid_ad_label("اسپانسر"));
         assert!(valid_ad_label(""));
         assert!(!valid_ad_label("ad"));
+    }
+}
+
+#[cfg(test)]
+mod routing_tests {
+    use super::*;
+    #[test]
+    fn masked_outbound_never_leaks_password() {
+        let p = parse_proxy("socks5://u:TOPSECRET@gate.example.com:1080").unwrap();
+        assert!(!xray_outbound(&p, true).render().contains("TOPSECRET"));
+        assert!(xray_outbound(&p, false).render().contains("TOPSECRET"));
+        assert_eq!(singbox_outbound(&p).get("type").unwrap().as_str(), "socks");
+    }
+    #[test]
+    fn routed_only_when_enabled() {
+        let root = std::env::temp_dir().join(format!("gg-proxy-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(!configured(&root));
+        assert!(routed_proxy(&root).is_none());
+        save_state(&root, &obj(vec![
+            ("enabled", J::Bool(false)), ("protocol", J::s("socks5")),
+            ("host", J::s("gate.example.com")), ("port", J::Num(1080.0)),
+            ("username", J::s("u")), ("password", J::s("p"))]));
+        assert!(configured(&root));
+        assert!(routed_proxy(&root).is_none(), "disabled must fail closed");
+        let mut st = load_state(&root);
+        st.set("enabled", J::Bool(true));
+        save_state(&root, &st);
+        assert_eq!(routed_proxy(&root).unwrap().host, "gate.example.com");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(dir(&root).join("state.json"))
+                .unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

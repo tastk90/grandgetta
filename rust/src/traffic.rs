@@ -36,6 +36,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 pub const INBOUND_TAG: &str = "grandgetta-vless";
+pub const RESIDENTIAL_TAG: &str = "grandgetta-residential";
 
 fn now_s() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
@@ -57,11 +58,59 @@ fn active_users(users: &[J], now: u64) -> Vec<&J> {
 /// Xray server config: VLESS inbound with one client per active panel
 /// user + loopback-only stats API. Private destinations blocked.
 pub fn xray_config(users: &[J], now: u64, listen: &str, port: u16, api_port: u16) -> J {
+    xray_config_routed(users, now, listen, port, api_port, None, 0)
+}
+
+/// `residential_port > 0` adds the dedicated residential inbound
+/// (same active users). It routes ONLY to the paid proxy outbound
+/// when `proxy` is Some (enabled + traffic-test passed); otherwise
+/// to blackhole — fail-closed, never the direct server exit.
+pub fn xray_config_routed(users: &[J], now: u64, listen: &str, port: u16,
+                          api_port: u16, proxy: Option<&crate::proxy::Proxy>,
+                          residential_port: u16) -> J {
     let clients: Vec<J> = active_users(users, now).iter().map(|u| obj(vec![
         ("id", J::s(u.get("uuid").map(|v| v.as_str()).unwrap_or(""))),
         ("email", J::s(u.get("name").map(|v| v.as_str()).unwrap_or(""))),
         ("level", J::Num(0.0)),
     ])).collect();
+    let mut inbounds = vec![
+            obj(vec![("tag", J::s("api")), ("listen", J::s("127.0.0.1")),
+                ("port", J::Num(api_port as f64)), ("protocol", J::s("dokodemo-door")),
+                ("settings", obj(vec![("address", J::s("127.0.0.1"))]))]),
+            obj(vec![("tag", J::s(INBOUND_TAG)), ("listen", J::s(listen)),
+                ("port", J::Num(port as f64)), ("protocol", J::s("vless")),
+                ("settings", obj(vec![("clients", J::Arr(clients.clone())),
+                    ("decryption", J::s("none"))])),
+                ("streamSettings", obj(vec![("network", J::s("tcp")),
+                    ("security", J::s("none"))]))]),
+        ];
+    if residential_port > 0 {
+        inbounds.push(obj(vec![("tag", J::s(RESIDENTIAL_TAG)),
+            ("listen", J::s(listen)),
+            ("port", J::Num(residential_port as f64)),
+            ("protocol", J::s("vless")),
+            ("settings", obj(vec![("clients", J::Arr(clients)),
+                ("decryption", J::s("none"))])),
+            ("streamSettings", obj(vec![("network", J::s("tcp")),
+                ("security", J::s("none"))]))]));
+    }
+    let mut outbounds = vec![
+            obj(vec![("tag", J::s("direct")), ("protocol", J::s("freedom"))]),
+            obj(vec![("tag", J::s("blocked")), ("protocol", J::s("blackhole"))]),
+        ];
+    if let Some(px) = proxy { outbounds.push(crate::proxy::xray_outbound(px, false)); }
+    let mut rules = vec![
+            obj(vec![("type", J::s("field")), ("inboundTag", J::Arr(vec![J::s("api")])),
+                ("outboundTag", J::s("api"))]),
+            obj(vec![("type", J::s("field")),
+                ("ip", J::Arr(vec![J::s("geoip:private")])),
+                ("outboundTag", J::s("blocked"))]),
+        ];
+    if residential_port > 0 {
+        rules.push(obj(vec![("type", J::s("field")),
+            ("inboundTag", J::Arr(vec![J::s(RESIDENTIAL_TAG)])),
+            ("outboundTag", J::s(if proxy.is_some() { "proxy-out" } else { "blocked" }))]));
+    }
     obj(vec![
         ("log", obj(vec![("loglevel", J::s("warning"))])),
         ("api", obj(vec![("tag", J::s("api")),
@@ -74,28 +123,9 @@ pub fn xray_config(users: &[J], now: u64, listen: &str, port: u16, api_port: u16
             ("system", obj(vec![
                 ("statsInboundUplink", J::Bool(true)),
                 ("statsInboundDownlink", J::Bool(true))]))])),
-        ("inbounds", J::Arr(vec![
-            obj(vec![("tag", J::s("api")), ("listen", J::s("127.0.0.1")),
-                ("port", J::Num(api_port as f64)), ("protocol", J::s("dokodemo-door")),
-                ("settings", obj(vec![("address", J::s("127.0.0.1"))]))]),
-            obj(vec![("tag", J::s(INBOUND_TAG)), ("listen", J::s(listen)),
-                ("port", J::Num(port as f64)), ("protocol", J::s("vless")),
-                ("settings", obj(vec![("clients", J::Arr(clients)),
-                    ("decryption", J::s("none"))])),
-                ("streamSettings", obj(vec![("network", J::s("tcp")),
-                    ("security", J::s("none"))]))]),
-        ])),
-        ("outbounds", J::Arr(vec![
-            obj(vec![("tag", J::s("direct")), ("protocol", J::s("freedom"))]),
-            obj(vec![("tag", J::s("blocked")), ("protocol", J::s("blackhole"))]),
-        ])),
-        ("routing", obj(vec![("rules", J::Arr(vec![
-            obj(vec![("type", J::s("field")), ("inboundTag", J::Arr(vec![J::s("api")])),
-                ("outboundTag", J::s("api"))]),
-            obj(vec![("type", J::s("field")),
-                ("ip", J::Arr(vec![J::s("geoip:private")])),
-                ("outboundTag", J::s("blocked"))]),
-        ]))])),
+        ("inbounds", J::Arr(inbounds)),
+        ("outbounds", J::Arr(outbounds)),
+        ("routing", obj(vec![("rules", J::Arr(rules))])),
     ])
 }
 
@@ -133,6 +163,15 @@ pub fn singbox_config(users: &[J], now: u64, listen: &str, port: u16, api_port: 
 }
 pub fn singbox_config_with_stats(users: &[J], now: u64, listen: &str, port: u16,
                                  api_port: u16, stats: bool) -> J {
+    singbox_config_routed(users, now, listen, port, api_port, stats, None, 0)
+}
+
+/// Same fail-closed residential inbound for sing-box.
+#[allow(clippy::too_many_arguments)]
+pub fn singbox_config_routed(users: &[J], now: u64, listen: &str, port: u16,
+                             api_port: u16, stats: bool,
+                             proxy: Option<&crate::proxy::Proxy>,
+                             residential_port: u16) -> J {
     let active = active_users(users, now);
     let sb_users: Vec<J> = active.iter().map(|u| obj(vec![
         ("name", J::s(u.get("name").map(|v| v.as_str()).unwrap_or(""))),
@@ -151,17 +190,34 @@ pub fn singbox_config_with_stats(users: &[J], now: u64, listen: &str, port: u16,
                 ("outbounds", J::Arr(vec![J::s("direct")])),
                 ("users", J::Arr(names))]))]))])));
     }
-    cfg.push(("inbounds", J::Arr(vec![obj(vec![
+    let mut inbounds = vec![obj(vec![
         ("type", J::s("vless")), ("tag", J::s(INBOUND_TAG)),
         ("listen", J::s(listen)), ("listen_port", J::Num(port as f64)),
-        ("users", J::Arr(sb_users))])])));
-    cfg.push(("outbounds", J::Arr(vec![
+        ("users", J::Arr(sb_users.clone()))])];
+    if residential_port > 0 {
+        inbounds.push(obj(vec![
+            ("type", J::s("vless")), ("tag", J::s(RESIDENTIAL_TAG)),
+            ("listen", J::s(listen)),
+            ("listen_port", J::Num(residential_port as f64)),
+            ("users", J::Arr(sb_users))]));
+    }
+    cfg.push(("inbounds", J::Arr(inbounds)));
+    let mut outbounds = vec![
         obj(vec![("type", J::s("direct")), ("tag", J::s("direct"))]),
         obj(vec![("type", J::s("block")), ("tag", J::s("blocked"))]),
-    ])));
-    cfg.push(("route", obj(vec![("rules", J::Arr(vec![
+    ];
+    if let Some(px) = proxy { outbounds.push(crate::proxy::singbox_outbound(px)); }
+    cfg.push(("outbounds", J::Arr(outbounds)));
+    let mut rules = vec![
         obj(vec![("ip_is_private", J::Bool(true)), ("outbound", J::s("blocked"))]),
-    ])), ("final", J::s("direct"))])));
+    ];
+    if residential_port > 0 {
+        rules.push(obj(vec![
+            ("inbound", J::Arr(vec![J::s(RESIDENTIAL_TAG)])),
+            ("outbound", J::s(if proxy.is_some() { "proxy-out" } else { "blocked" }))]));
+    }
+    cfg.push(("route", obj(vec![("rules", J::Arr(rules)),
+        ("final", J::s("direct"))])));
     obj(cfg)
 }
 
@@ -296,6 +352,30 @@ pub struct SyncOpts {
     pub singbox_api: Option<String>,
     pub singbox_bin: String,
     pub restart_cmd: Option<String>,
+    /// Panel root holding proxy/state.json (paid residential).
+    pub proxy_root: Option<PathBuf>,
+    /// 0 = auto (engine port + 1 when a proxy is configured).
+    pub residential_port: u16,
+}
+
+/// Paid-residential routing for generated engine configs:
+/// (proxy to route through, residential inbound port).
+/// Port is 0 (no residential inbound) until a proxy has been
+/// configured once; after that the inbound stays present and
+/// fail-closed (blackhole) whenever the proxy is off/failed.
+pub fn residential_routing(opts: &SyncOpts)
+    -> (Option<crate::proxy::Proxy>, u16) {
+    let root = opts.proxy_root.clone()
+        .or_else(|| std::env::var("GAK_PROXY_ROOT").ok()
+            .filter(|v| !v.is_empty()).map(PathBuf::from))
+        .or_else(|| opts.users_file.parent().map(|d| d.join("ui")))
+        .unwrap_or_else(|| PathBuf::from("ui"));
+    if !crate::proxy::configured(&root) && opts.residential_port == 0 {
+        return (None, 0);
+    }
+    let port = if opts.residential_port > 0 { opts.residential_port }
+        else { opts.port.saturating_add(1) };
+    (crate::proxy::routed_proxy(&root), port)
 }
 
 /// Run a command with a hard timeout (kills the child on expiry).
@@ -424,13 +504,14 @@ pub fn sync(opts: &SyncOpts) -> Result<J, String> {
             }
         }
         store_users_file(&opts.users_file, &users)?;
+        let (px, res_port) = residential_routing(opts);
         if let Some(p) = &opts.xray_config {
-            write_secret_file(p, &xray_config(&users, now, &opts.listen, opts.port,
-                opts.api_port).render())?;
+            write_secret_file(p, &xray_config_routed(&users, now, &opts.listen,
+                opts.port, opts.api_port, px.as_ref(), res_port).render())?;
         }
         if let Some(p) = &opts.singbox_config {
-            write_secret_file(p, &singbox_config_with_stats(&users, now, &opts.listen,
-                opts.port, opts.api_port, sb_stats).render())?;
+            write_secret_file(p, &singbox_config_routed(&users, now, &opts.listen,
+                opts.port, opts.api_port, sb_stats, px.as_ref(), res_port).render())?;
         }
         let cut_pending: Vec<String> = users.iter()
             .filter(|u| u.get("engine_cut_pending").map(|v| v.as_bool()).unwrap_or(false))
@@ -486,6 +567,7 @@ pub fn sync(opts: &SyncOpts) -> Result<J, String> {
             }
         }
     }
+    let (px, res_port) = residential_routing(opts);
     let report_users: Vec<J> = users.iter().map(|u| obj(vec![
         ("name", u.get("name").cloned().unwrap_or(J::Null)),
         ("used_bytes", u.get("used_bytes").cloned().unwrap_or(J::Num(0.0))),
@@ -512,6 +594,10 @@ pub fn sync(opts: &SyncOpts) -> Result<J, String> {
         ("cut_pending", J::Arr(cut_pending.iter().map(|n| J::s(n)).collect())),
         ("revoked", J::Arr(revoked.iter().map(|n| J::s(n)).collect())),
         ("live_removed", J::Arr(live_removed.iter().map(|n| J::s(n)).collect())),
+        ("residential_routing", J::s(if res_port == 0 { "not_configured" }
+            else if px.is_some() { "residential_inbound_to_proxy_out" }
+            else { "residential_inbound_blocked_fail_closed" })),
+        ("residential_port", J::Num(res_port as f64)),
         ("users", J::Arr(report_users)),
     ]))
 }
@@ -541,6 +627,9 @@ pub fn regen_from_env(users_file: &Path) -> Result<bool, String> {
         // restart the engine and drop every live connection. The
         // periodic engine-sync performs pending cuts.
         restart_cmd: None,
+        proxy_root: users_file.parent().map(|d| d.join("ui")),
+        residential_port: std::env::var("GAK_RESIDENTIAL_PORT").ok()
+            .and_then(|v| v.parse().ok()).unwrap_or(0),
     };
     match sync(&opts) {
         Ok(report) => regen_result(&report),
@@ -589,6 +678,14 @@ pub fn run(args: &[String]) -> i32 {
             .unwrap_or_else(|| "sing-box".into()),
         restart_cmd: arg(args, "--restart-cmd").map(|s| s.to_string())
             .or_else(|| std::env::var("GAK_ENGINE_RESTART_CMD").ok().filter(|s| !s.is_empty())),
+        proxy_root: arg(args, "--proxy-root").map(PathBuf::from)
+            .or_else(|| std::env::var("GAK_PROXY_ROOT").ok()
+                .filter(|v| !v.is_empty()).map(PathBuf::from)),
+        residential_port: arg(args, "--residential-port")
+            .and_then(|v| v.parse().ok())
+            .or_else(|| std::env::var("GAK_RESIDENTIAL_PORT").ok()
+                .and_then(|v| v.parse().ok()))
+            .unwrap_or(0),
     };
     match sync(&opts) {
         Ok(report) => { println!("{}", report.render()); 0 }
@@ -651,6 +748,31 @@ mod tests {
         assert!(cfg.contains("sara") && !cfg.contains("\"ali\"") && !cfg.contains("reza"));
         let sb = singbox_config(&users, 1000, "127.0.0.1", 10443, 10086).render();
         assert!(sb.contains("sara") && !sb.contains("\"ali\""));
+    }
+    #[test] fn residential_inbound_fail_closed_and_routed() {
+        let users = vec![user("ali", 0.0, 0)];
+        let px = crate::proxy::parse_proxy(
+            "socks5://u:p@gate.example.com:1080").unwrap();
+        // Enabled proxy: residential inbound -> proxy-out only.
+        let cfg = xray_config_routed(&users, 1000, "127.0.0.1",
+            10443, 10085, Some(&px), 10444).render();
+        assert!(cfg.contains(RESIDENTIAL_TAG) && cfg.contains("proxy-out"));
+        assert!(cfg.contains("\"outboundTag\":\"proxy-out\""));
+        // Disabled/failed: same inbound -> blocked, no proxy creds.
+        let cfg = xray_config_routed(&users, 1000, "127.0.0.1",
+            10443, 10085, None, 10444).render();
+        assert!(cfg.contains(RESIDENTIAL_TAG));
+        assert!(!cfg.contains("gate.example.com"));
+        assert!(cfg.contains("\"outboundTag\":\"blocked\""));
+        // Never configured: no residential inbound at all.
+        let cfg = xray_config(&users, 1000, "127.0.0.1", 10443, 10085).render();
+        assert!(!cfg.contains(RESIDENTIAL_TAG));
+        let sb = singbox_config_routed(&users, 1000, "127.0.0.1",
+            10443, 10086, false, None, 10444).render();
+        assert!(sb.contains(RESIDENTIAL_TAG) && !sb.contains("gate.example.com"));
+        let sb = singbox_config_routed(&users, 1000, "127.0.0.1",
+            10443, 10086, false, Some(&px), 10444).render();
+        assert!(sb.contains("\"outbound\":\"proxy-out\""));
     }
     #[test] fn singbox_v2ray_api_capability_and_config_gate() {
         // Official sing-box 1.14.9 build tags (no with_v2ray_api):
