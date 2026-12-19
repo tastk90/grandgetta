@@ -272,12 +272,65 @@ if find scripts tests -name '*.py' -print -quit | grep -q .; then fail "python f
 grep -q "fully free for everyone" LICENSE.md && grep -q "کاملاً رایگان برای همه" LICENSE.fa.md && ! grep -q "نیازمند لایسنس" LICENSE.fa.md \
   && pass "license: fully free for everyone" || fail "license free check"
 
-# 3. Installer dry-run (plan only, must not need root, must change nothing)
-GAK_DRY_RUN=1 bash install.sh >/tmp/gak-dryrun.log 2>&1 \
-  && grep -q "Nothing was changed" /tmp/gak-dryrun.log \
-  && grep -q "docs/ + assets/ + config/" /tmp/gak-dryrun.log \
-  && grep -q "ONLY the enabled" /tmp/gak-dryrun.log \
-  && pass "install.sh dry-run (docs/assets + enabled-only firewall)" || { fail "install.sh dry-run"; cat /tmp/gak-dryrun.log; }
+# 3. Installer dry-run (plan only, must not need root, must change
+# nothing). The plan must match the uid: root sees the system plan,
+# a non-root user sees the user-space plan that would actually run.
+if GAK_DRY_RUN=1 bash install.sh >/tmp/gak-dryrun.log 2>&1 \
+   && grep -q "Nothing was changed" /tmp/gak-dryrun.log; then
+  if [ "$(id -u)" -eq 0 ]; then
+    grep -q "docs/ + assets/ + config/" /tmp/gak-dryrun.log \
+      && grep -q "ONLY the enabled" /tmp/gak-dryrun.log \
+      && pass "install.sh dry-run root plan (docs/assets + enabled-only firewall)" \
+      || { fail "install.sh dry-run root plan"; cat /tmp/gak-dryrun.log; }
+  else
+    grep -q "user-space (no-root) plan" /tmp/gak-dryrun.log \
+      && grep -q ".gak-panel" /tmp/gak-dryrun.log \
+      && ! grep -q "Install base packages" /tmp/gak-dryrun.log \
+      && pass "install.sh dry-run non-root prints user-space plan" \
+      || { fail "install.sh dry-run non-root plan"; cat /tmp/gak-dryrun.log; }
+  fi
+else
+  fail "install.sh dry-run"; cat /tmp/gak-dryrun.log
+fi
+# 3b. Installer config validation: invalid profile/boolean/port abort
+# early (exit 2) naming the variable; --help prints the full header.
+_cfg_ok=1
+for _cfg in "GAK_PROFILE=full2" "GAK_WARP=yes" "GAK_PRIVACY=2" \
+    "GAK_SOCKS_PORT=0" "GAK_SOCKS_PORT=99999" "GAK_HTTP_PROXY_PORT=abc" \
+    "GAK_PANEL_PORT=-1" "GAK_DRY_RUN=maybe"; do
+  _cfg_name="${_cfg%%=*}"
+  if env $_cfg bash install.sh --dry-run >/tmp/gak-cfg.log 2>&1; then
+    echo "validation accepted $_cfg"; _cfg_ok=0
+  elif ! grep -q "$_cfg_name" /tmp/gak-cfg.log; then
+    echo "validation error did not name $_cfg_name:"; cat /tmp/gak-cfg.log; _cfg_ok=0
+  fi
+done
+[ "$_cfg_ok" = 1 ] && pass "install.sh validates profile/booleans/ports by name" \
+  || fail "install.sh config validation"
+bash install.sh --help >/tmp/gak-help.log 2>&1 \
+  && grep -q "GAK_AUTO_UPDATE" /tmp/gak-help.log \
+  && grep -q "GAK_DRY_RUN" /tmp/gak-help.log \
+  && grep -q "Supported:" /tmp/gak-help.log \
+  && pass "install.sh --help prints full header" || fail "install.sh --help truncated"
+# 3c. Docs honesty parity: VPNGate/proxy/bridge caveats in fa+en,
+# pinned install checkout, current version in llms.txt/docs index.
+_docs_ok=1
+for _f in docs/en/vpngate.md docs/fa/vpngate.md docs/en/proxy.md \
+    docs/fa/proxy.md docs/en/bridge.md docs/fa/bridge.md; do
+  grep -q "not_routed_to_configs_yet" "$_f" && grep -q "kill_switch=false" "$_f" \
+    || { echo "caveat missing in $_f"; _docs_ok=0; }
+done
+grep -qi "NOT VERIFIED" docs/en/bridge.md && grep -qi "personal use only" docs/en/bridge.md \
+  && grep -q "NOT VERIFIED" docs/fa/bridge.md || _docs_ok=0
+for _f in README.md README.en.md README.fa_IR.md README.ru_RU.md \
+    docs/en/install.md docs/fa/install.md docs/AI-GUIDE.md; do
+  grep -q "git checkout v1.0.9.5" "$_f" || { echo "pinned checkout missing in $_f"; _docs_ok=0; }
+done
+grep -q "1.0.9.5" llms.txt && ! grep -q "1.0.6" llms.txt \
+  && grep -q "v1.0.9.5" docs/index.html && ! grep -q "v1.0.8" docs/index.html \
+  || _docs_ok=0
+[ "$_docs_ok" = 1 ] && pass "docs caveat parity + pinned v1.0.9.5 install/version" \
+  || fail "docs caveat parity / version sweep"
 
 # 4. Panel UI = original Sanaei 3x-ui UI (stock, temporary): the custom
 # Grandgetta theme/i18n layer must stay removed — empty CSS, no-op JS,

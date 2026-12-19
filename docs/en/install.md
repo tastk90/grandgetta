@@ -10,6 +10,7 @@
 ```bash
 git clone https://github.com/tastk90/grandgetta.git
 cd grandgetta
+git checkout v1.0.9.5   # pinned stable release, not moving main
 bash install.sh --dry-run   # plan only, changes nothing
 sudo bash install.sh
 ```

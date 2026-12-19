@@ -15,8 +15,11 @@ and an honest label.
 4. The panel passes real traffic through the proxy and shows the exit IP,
    country, and ISP. It is labelled "residential" only when the ISP is
    residential and `hosting=false`.
-5. If the test fails, the outbound auto-disables and the selected configs
-   stay blocked; they never go direct without the proxy.
+5. If the test fails, the outbound auto-disables. ⚠️ Honest: engine
+   routing to this outbound is not wired automatically yet, so there
+   is no proven kill switch (`kill_switch=false`,
+   `routing=not_routed_to_configs_yet`) and we do not claim "never
+   direct" for user configs today.
 
 The proxy password is stored only on the server with private permissions
 and is never returned by the API.
@@ -61,7 +64,9 @@ stored on the outbound.
 - Re-test: `POST /api/proxy/test` — disable: `POST /api/proxy/disable` —
   remove completely: `POST /api/proxy/remove`.
 - Hard rule: label "residential" only after `hosting=false` and country
-  match; when the proxy fails, never send traffic direct.
+  match. Design rule: when the proxy fails, never send traffic direct —
+  but that routing is `not_routed_to_configs_yet` with
+  `kill_switch=false` today, so it is not a proven guarantee yet.
 
 ---
 

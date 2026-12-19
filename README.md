@@ -40,6 +40,9 @@ Categorized docs: [docs/README.md](docs/README.md) — install, panel, profiles,
 ## Install
 
 ```bash
+git clone https://github.com/tastk90/grandgetta.git
+cd grandgetta
+git checkout v1.0.9.5   # pinned stable release, not moving main
 bash install.sh --dry-run   # show the plan first
 bash install.sh             # apply
 ```
@@ -63,8 +66,11 @@ data; the destination is visible to the exit layer, not this server,
 and HTTPS content stays unreadable — a root owner can still re-enable
 logging, which the config hash/signature is there to expose) → Tor or a second, differently-owned server →
 destination. DNS follows the same chain. Health check + auto-failover
-between layer-2 options; fail-closed by default (layer 2 down = blocked,
-never a silent direct leak). Honest cost: slower. Per-user switch too.
+between layer-2 options. Fail-closed is the design/config intent
+(layer 2 down = blocked, never a silent direct leak) — it is not a
+proven traffic kill switch until real tunnel traffic is tested
+end to end, so do not rely on it as a guarantee yet. Honest cost:
+slower. Per-user switch too.
 Every feature is individually toggleable (privacy, HTTP block, encrypted
 DNS, no-log, ultra, core auto/sing-box/xray, each protocol, padding, SNI
 rotation, random fingerprint, leak self-test, integrity hash, panic
@@ -93,8 +99,9 @@ The panel/agent core **and all helper scripts** are rewritten in **Rust**
 (`rust/`, zero dependencies, std only) for speed and low memory. The Rust
 binary is the default path everywhere (installer, cron checker, `gakctl.sh`);
 Python was removed from the repo entirely.
-Measured: **805 KB binary, panel RSS ~2.4 MB**; helpers vs Python on the
-same machine: `bootstrap --plan` 2.2 ms vs 101 ms, `probe` 3.7 ms vs 65 ms,
+Measured for v1.0.9.5 (2026-12-18): **~1.4 MB binary, panel idle
+RSS ~3 MB**. Earlier helper-vs-Python timings on the same
+machine: `bootstrap --plan` 2.2 ms vs 101 ms, `probe` 3.7 ms vs 65 ms,
 `intake-full` 1.9 ms vs 57 ms (~30-55x faster, no interpreter startup).
 TLS handshakes and tar.gz/AES use system `openssl`/`tar` when present
 everything else is native.

@@ -39,21 +39,81 @@
 #   GAK_SKIP_PANEL   1 = tuning+exits only              (default: 0)
 #   GAK_AUTO_UPDATE  1 = daily self-update cron 04:23 (default: 1;
 #                    0 = manual only: grandgetta update check|apply)
-#   GAK_DRY_RUN      1 = plan only, no root, no changes (default: 0)
+#   GAK_DRY_RUN      1 = plan only, no root, no changes (default: 0;
+#                    as a non-root user it prints the no-root
+#                    user-space plan, not the root plan)
+#   GAK_WG_PORT      WireGuard UDP port                (default: 51820)
+#   GAK_PANEL_PORT / GAK_REALITY_PORT   no-root panel/Reality ports
+#                    (default: 12053 / 18443, both above 1024)
+#
+# Validation: GAK_PROFILE, every boolean GAK_* switch (0 or 1 only)
+# and every GAK_*_PORT (1-65535) are checked before anything runs;
+# an invalid value aborts immediately naming the variable.
+#
+# Flags: --dry-run (same as GAK_DRY_RUN=1) | --help / -h (this text)
 #
 # Supported: Ubuntu/Debian (apt) ⭐, RHEL-family (dnf), Alpine (apk, best-effort).
 # NAT servers (few forwarded TCP ports, no UDP) are detected and reported;
 # Hysteria2/WireGuard are then skipped honestly instead of failing late.
 set -euo pipefail
 
+# GAK_DRY_RUN is validated before flag parsing so --dry-run cannot
+# mask an invalid env value (GAK_DRY_RUN=maybe must error by name).
+case "${GAK_DRY_RUN:-}" in
+  ''|0|1) ;;
+  *) printf '[Grandgetta] ERROR: GAK_DRY_RUN must be 0 or 1 (got: %s)\n' "$GAK_DRY_RUN" >&2; exit 2 ;;
+esac
+
 # Flags: --dry-run (plan only) | --help
 for arg in "$@"; do
   case "$arg" in
     --dry-run) GAK_DRY_RUN=1 ;;
-    --help|-h) sed -n '2,32p' "$0"; exit 0 ;;
+    --help|-h)
+      # Full header comment (every env option), not a truncated range.
+      awk 'NR==1 {next} /^set -euo pipefail/ {exit} {sub(/^# ?/, ""); print}' "$0"
+      exit 0 ;;
     *) echo "Unknown argument: $arg (use --dry-run or --help)" >&2; exit 2 ;;
   esac
 done
+
+# ---- Early config validation: fail before preflight/network/changes,
+# naming the offending variable (a typo like GAK_WARP=yes or
+# GAK_PROFILE=full2 must not silently install something else). ----
+config_error() { printf '[Grandgetta] ERROR: %s\n' "$*" >&2; exit 2; }
+validate_bool() { # name value
+  case "$2" in
+    ''|0|1) ;;
+    *) config_error "$1 must be 0 or 1 (got: $2)" ;;
+  esac
+}
+validate_port() { # name value
+  case "$2" in
+    '') return 0 ;;
+    *[!0-9]*) config_error "$1 must be a port number 1-65535 (got: $2)" ;;
+  esac
+  if [ "${#2}" -gt 5 ] || [ "$2" -lt 1 ] || [ "$2" -gt 65535 ]; then
+    config_error "$1 must be a port number 1-65535 (got: $2)"
+  fi
+}
+case "${GAK_PROFILE:-}" in
+  ''|full|lite|nano|ultra-nano) ;;
+  *) config_error "GAK_PROFILE must be full, lite, nano or ultra-nano (got: ${GAK_PROFILE})" ;;
+esac
+for _cfg_var in GAK_TOR_STRICT GAK_WARP GAK_MTPROTO GAK_DNS GAK_DNS_PUBLIC \
+    GAK_DNS_ADBLOCK GAK_PROXY GAK_PRIVACY GAK_WG GAK_INSTALL_RUST \
+    GAK_BOOTSTRAP GAK_SKIP_PANEL GAK_AUTO_UPDATE GAK_DRY_RUN \
+    GAK_ALLOW_UNVERIFIED GAK_REQUIRE_ATTESTATION GAK_ENCRYPTED_BACKUP \
+    GAK_NO_SINGBOX GAK_NO_SURVIVAL GAK_NO_DOWNLOAD; do
+  validate_bool "$_cfg_var" "${!_cfg_var:-}"
+done
+for _cfg_var in GAK_SOCKS_PORT GAK_HTTP_PROXY_PORT GAK_WG_PORT \
+    GAK_PANEL_PORT GAK_REALITY_PORT; do
+  validate_port "$_cfg_var" "${!_cfg_var:-}"
+done
+if [ "${GAK_SOCKS_PORT:-1080}" = "${GAK_HTTP_PROXY_PORT:-2081}" ]; then
+  config_error "GAK_SOCKS_PORT and GAK_HTTP_PROXY_PORT must differ (both: ${GAK_SOCKS_PORT:-1080})"
+fi
+unset _cfg_var
 
 BRAND="${GAK_BRAND:-Gak}"
 PROFILE="${GAK_PROFILE:-}"
@@ -335,10 +395,34 @@ if [ "$(id -u)" -ne 0 ] && [ "$DRY_RUN" != 1 ]; then
     || die "Repo tarball from ${_noroot_repo} did not contain scripts/gak_user_mode.sh."
   exec bash "$_noroot_src/scripts/gak_user_mode.sh" install
 fi
-[ "$PKG" = none ] && die "No apt/dnf/apk found. Follow README.md manually with your agent for this distro."
 [ "$RAM_MB" -gt 0 ] && [ "$RAM_MB" -lt 400 ] && warn "Very low RAM (${RAM_MB}MB): panel+Tor will be tight; swap will be added."
 [ "$DISK_GB" -gt 0 ] && [ "$DISK_GB" -lt 2 ] && warn "Low free disk (${DISK_GB}GB): logs/backups need rotation (enabled below)."
 
+if [ "$DRY_RUN" = 1 ] && [ "$(id -u)" -ne 0 ]; then
+  # Non-root dry-run must show the plan that would actually run:
+  # the user-space install, not the root/apt/systemd plan below.
+  cat <<EOF
+[dry-run] No root detected (uid $(id -u)) — user-space (no-root) plan:
+  1. Install everything under ${GAK_HOME:-$HOME/.gak-panel} (no apt/dnf/apk,
+     no systemd system units, no firewall/BBR/fail2ban, no /root files)
+  2. Fetch the Grandgetta binary (prebuilt release asset with
+     sha256/version checks, else cargo/go build, else user-space rustup)
+  3. Panel on http://${GAK_PANEL_BIND:-127.0.0.1}:${GAK_PANEL_PORT:-12053}
+     (GAK_PANEL_PORT/GAK_PANEL_BIND; external bind generates a login
+     token in etc/panel-token)
+  4. Official sing-box user-space + Reality inbound on port
+     ${GAK_REALITY_PORT:-18443} (GAK_REALITY_PORT; skip with
+     GAK_NO_SINGBOX=1, currently ${GAK_NO_SINGBOX:-0}); Reality keys are
+     kept across reinstalls, client link in etc/client-link.txt
+  5. All ports above 1024; survival via systemd --user unit if
+     available, else cron keepalive (@reboot + every 5 minutes),
+     else the exact line to add is printed
+  Profile=${PROFILE} privacy=${PRIVACY} tor=${TOR_COUNTRY} warp=${WARP} domain=${DOMAIN:-none}
+  For the root/system plan instead, re-run with sudo: sudo bash install.sh --dry-run
+[dry-run] Nothing was changed.
+EOF
+  exit 0
+fi
 if [ "$DRY_RUN" = 1 ]; then
   cat <<EOF
 [dry-run] Would, in order:
@@ -364,6 +448,8 @@ if [ "$DRY_RUN" = 1 ]; then
 EOF
   exit 0
 fi
+
+[ "$PKG" = none ] && die "No apt/dnf/apk found. Follow README.md manually with your agent for this distro."
 
 # One installer at a time: two concurrent installs interleave file
 # copies, service restarts and crontab rewrites.
