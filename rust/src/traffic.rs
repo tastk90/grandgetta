@@ -57,6 +57,7 @@ fn active_users(users: &[J], now: u64) -> Vec<&J> {
 
 /// Xray server config: VLESS inbound with one client per active panel
 /// user + loopback-only stats API. Private destinations blocked.
+#[cfg(test)]
 pub fn xray_config(users: &[J], now: u64, listen: &str, port: u16, api_port: u16) -> J {
     xray_config_routed(users, now, listen, port, api_port, None, 0)
 }
