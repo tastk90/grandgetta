@@ -21,7 +21,7 @@
 
 **Fully free for everyone** — personal and commercial use alike, no paid tier, no per-server fee, no user cap from us. Please keep the Gak credit / “Powered by Grandgetta”.
 
-Grandgetta is a smart, lightweight, AI-friendly (rule-based, not autonomous) management layer for proxy/VPN servers — built for weak and no-root servers first. Today it runs its own Rust core panel; the long-term goal is managing other panels (3x-ui, Marzban, Hiddify) from one place instead of only competing as another panel (see ROADMAP.md — that part is future, not current). It is fully free forever, including commercial use: no paid tier, no per-server fee, no user cap built on the Sanaei 3x-ui fork (GPL-3.0 core; see [LICENSE.md](LICENSE.md)). Current version: **v1.0.6** (see [CHANGELOG.md](CHANGELOG.md) and [Releases](https://github.com/tastk90/grandgetta/releases)).
+Grandgetta is a smart, lightweight Rust VPN panel built for weak and no-root servers, personal use, teams, sellers and resellers. It asks your goal on first launch and shapes itself to exactly what you need — simple for personal use, complete for selling. Fully free forever, including commercial use: no paid tier, no per-server fee, no revenue cut and no user cap from us. Current version: **v1.0.9.5** (see [CHANGELOG.md](CHANGELOG.md) and [Releases](https://github.com/tastk90/grandgetta/releases)).
 
 ## Highlights
 
@@ -46,7 +46,7 @@ bash install.sh             # apply
 
 Full configuration reference: [docs/CONFIGURATION.md](docs/CONFIGURATION.md) · FAQ (fa): [docs/en/troubleshooting.md](docs/en/troubleshooting.md) · Risks & solutions: [docs/en/troubleshooting.md](docs/en/troubleshooting.md)
 
-## Honest notes
+## Good to know
 
 - A single-server root owner can see user IP, destination IP/domain, and traffic time/volume; HTTPS content stays unreadable. Plain HTTP is readable/tamperable and cannot be auto-encrypted to the origin — the Privacy profile blocks it.
 - During a national-internet cutoff, no config works without an in-country relay; we never fake configs.

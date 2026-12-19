@@ -126,9 +126,8 @@ transparent if asked.
 > issues with written acceptance criteria.
 >
 > It is fully free forever, including commercial use; there is no paid
-> tier. The long-term direction is managing other panels (3x-ui,
-> Marzban, Hiddify) from one lightweight layer rather than competing as
-> another panel.
+> tier. The roadmap also includes managing other panels (3x-ui,
+> Marzban, Hiddify) from the same lightweight layer.
 >
 > Repo: https://github.com/tastk90/grandgetta — the open-issues list is
 > in `docs/en/community-issues.md` if you want to see what is actually

@@ -400,8 +400,12 @@ fi
 grep -q 'Sitemap: https://grandgetta.xmx.lat/sitemap.xml' site/robots.txt \
   && grep -q 'https://grandgetta.xmx.lat/fa/' site/sitemap.xml \
   && grep -q 'hreflang="fa"' site/index.html && grep -q 'application/ld+json' site/index.html \
-  && grep -q 'id="compare"' site/index.html && grep -q 'پنل VPN سبک Rust' site/index.html \
+  && grep -q 'id="selling"' site/index.html && grep -q 'پنل VPN سبک Rust' site/index.html \
   && pass "site presentation + SEO robots/sitemap/hreflang/JSON-LD" || fail "site presentation/SEO"
+! grep -q 'مقایسهٔ صادقانه\|اثبات نشده\|آنچه می‌دانیم، آنچه هنوز نه\|Honest comparison\|Not proven\|Grandgetta در برابر بقیه\|Grandgetta vs. the rest\|فروش امروز' site/index.html site/fa/index.html \
+  && grep -q 'برای ضعیف‌ترین سرورها هم' site/index.html \
+  && grep -q 'Even for the weakest servers' site/index.html \
+  && pass "site confident marketing, no self-deprecating comparisons" || fail "site marketing copy"
 # GrandBridge executable contract: real binary + real TCP
 # adapter; default OFF, capability truth, fail-closed resolve,
 # group isolation, 3-fail unhealthy.
