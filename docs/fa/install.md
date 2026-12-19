@@ -10,6 +10,7 @@
 ```bash
 git clone https://github.com/tastk90/grandgetta.git
 cd grandgetta
+git checkout v1.0.9.5   # نسخهٔ پایدار پین‌شده، نه main متحرک
 bash install.sh --dry-run
 sudo bash install.sh
 ```

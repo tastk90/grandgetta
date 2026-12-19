@@ -6,7 +6,7 @@
 
 **A smart, fully free, multilayer proxy/VPN panel — built by Gak**
 
-[![Version](https://img.shields.io/badge/version-v1.0.6-blue)](VERSION)
+[![Version](https://img.shields.io/badge/version-v1.0.9.5-blue)](VERSION)
 [![Free](https://img.shields.io/badge/free-for%20everyone-brightgreen)](LICENSE.md)
 [![Rust](https://img.shields.io/badge/core-Rust-orange)](rust/)
 [![Stars](https://img.shields.io/github/stars/tastk90/grandgetta?style=social)](https://github.com/tastk90/grandgetta/stargazers)
@@ -21,7 +21,7 @@
 
 **Fully free for everyone** — personal and commercial use alike, no paid tier, no per-server fee, no user cap from us. Please keep the Gak credit / “Powered by Grandgetta”.
 
-Grandgetta is a smart, lightweight, AI-friendly (rule-based, not autonomous) management layer for proxy/VPN servers — built for weak and no-root servers first. Today it runs its own Rust core panel; the long-term goal is managing other panels (3x-ui, Marzban, Hiddify) from one place instead of only competing as another panel (see ROADMAP.md — that part is future, not current). It is fully free forever, including commercial use: no paid tier, no per-server fee, no user cap built on the Sanaei 3x-ui fork (GPL-3.0 core; see [LICENSE.md](LICENSE.md)). Current version: **v1.0.6** (see [CHANGELOG.md](CHANGELOG.md) and [Releases](https://github.com/tastk90/grandgetta/releases)).
+Grandgetta is a smart, lightweight, AI-friendly (rule-based, not autonomous) management layer for proxy/VPN servers — built for weak and no-root servers first. Today it runs its own Rust core panel; the long-term goal is managing other panels (3x-ui, Marzban, Hiddify) from one place instead of only competing as another panel (see ROADMAP.md — that part is future, not current). It is fully free forever, including commercial use: no paid tier, no per-server fee, no user cap built on the Sanaei 3x-ui fork (GPL-3.0 core; see [LICENSE.md](LICENSE.md)). Current stable version: **v1.0.9.5** (see [CHANGELOG.md](CHANGELOG.md) and [Releases](https://github.com/tastk90/grandgetta/releases)).
 
 ## Highlights
 
@@ -40,6 +40,9 @@ Categorized docs: [docs/README.md](docs/README.md) — install, panel, profiles,
 ## Install
 
 ```bash
+git clone https://github.com/tastk90/grandgetta.git
+cd grandgetta
+git checkout v1.0.9.5   # pinned stable release, not moving main
 bash install.sh --dry-run   # show the plan first
 bash install.sh             # apply
 ```
@@ -61,8 +64,11 @@ With `GAK_ULTRA=tor|two-server|auto` traffic chains user → Grandgetta
 server (its owner sees only the incoming IP and encrypted data, not the
 destination or content) → Tor or a second, differently-owned server →
 destination. DNS follows the same chain. Health check + auto-failover
-between layer-2 options; fail-closed by default (layer 2 down = blocked,
-never a silent direct leak). Honest cost: slower. Per-user switch too.
+between layer-2 options. Fail-closed is the design/config intent
+(layer 2 down = blocked, never a silent direct leak) — it is not a
+proven traffic kill switch until real tunnel traffic is tested
+end to end, so do not rely on it as a guarantee yet. Honest cost:
+slower. Per-user switch too.
 Every feature is individually toggleable (privacy, HTTP block, encrypted
 DNS, no-log, ultra, core auto/sing-box/xray, each protocol, padding, SNI
 rotation, random fingerprint, leak self-test, integrity hash, panic
@@ -91,8 +97,9 @@ The panel/agent core **and all helper scripts** are rewritten in **Rust**
 (`rust/`, zero dependencies, std only) for speed and low memory. The Rust
 binary is the default path everywhere (installer, cron checker, `gakctl.sh`);
 Python was removed from the repo entirely.
-Measured: **805 KB binary, panel RSS ~2.4 MB**; helpers vs Python on the
-same machine: `bootstrap --plan` 2.2 ms vs 101 ms, `probe` 3.7 ms vs 65 ms,
+Measured for v1.0.9.5 (2026-12-18): **~1.4 MB binary, panel idle
+RSS ~3 MB**. Earlier helper-vs-Python timings on the same
+machine: `bootstrap --plan` 2.2 ms vs 101 ms, `probe` 3.7 ms vs 65 ms,
 `intake-full` 1.9 ms vs 57 ms (~30-55x faster, no interpreter startup).
 TLS handshakes and tar.gz/AES use system `openssl`/`tar` when present
 everything else is native.
@@ -146,5 +153,5 @@ Grandgetta is the grumpy guardian for your server — guardian,
 strategist, rebel — fully free forever, fail-closed over false
 confidence, honest about what is verified and what is not.
 Full story, seven principles and enemies (Bloat, Fog, Leak, Break,
-Noise): [docs/BRAND.md](docs/BRAND.md). v1.0.6 is "The Stabilization
-Release".
+Noise): [docs/BRAND.md](docs/BRAND.md).
+v1.0.9.5 is the current stable release (see CHANGELOG.md).

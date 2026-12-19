@@ -60,6 +60,7 @@ Clone the project on the server:
 apt-get update && apt-get install -y git curl
 git clone https://github.com/tastk90/grandgetta.git
 cd grandgetta
+git checkout v1.0.9.5   # pinned stable release, not moving main
 ```
 
 No git? Download the zip from the GitHub repo page, unzip, `cd` into it.
