@@ -73,8 +73,18 @@ const PAGE_META = {
   rescue:   ["نجات اشتراک", "سرور پشتیبان با رضایت دوطرفه"],
   settings: ["تنظیمات", "ماژول‌ها و مشخصات سرور"],
 };
+const SIMPLE_BLOCKED_PAGES = ["ads"]; // sales/commercial: never in simple preset
 function showPage(id, push) {
   if (!PAGE_META[id]) return;
+  // Personal/team (simple preset) cannot open sales/ads even via hash,
+  // a stale link, or the mobile more-sheet: land on the dashboard and
+  // clean the hash so back/refresh does not retry the blocked page.
+  if (document.documentElement.dataset.preset === "simple" &&
+      SIMPLE_BLOCKED_PAGES.includes(id)) {
+    id = "dash";
+    if (push === false && location.hash !== "#dash")
+      history.replaceState(null, "", "#dash");
+  }
   $$(".page").forEach((p) => p.classList.toggle("active", p.id === "page-" + id));
   $$("#side-nav .nav-item, #bottom-nav button[data-page], .more-sheet button[data-page]").forEach((b) => {
     const on = b.dataset.page === id;
@@ -233,7 +243,10 @@ function initGoal() {
       detailBtn.textContent = open ? "بستن جزئیات" : "جزئیات دقیق";
       return;
     }
-    const btn = e.target.closest("[data-goal]");
+    // Whole card is the touch target (padding included), not just the
+    // inner pick button; the detail button above stays separate.
+    const btn = e.target.closest("[data-goal]") ||
+      e.target.closest(".goal-card")?.querySelector("[data-goal]");
     if (!btn) return;
     applyGoal(btn.dataset.goal);
     $("#goal-step-goal").hidden = true;
@@ -521,11 +534,24 @@ const SETTING_DEFS = [
 ];
 const SETTING_FA = {privacy:"حریم خصوصی",block_http:"بستن HTTP",dns_encrypted_only:"فقط DNS رمزنگاری‌شده",no_log:"بدون لاگ",ultra:"حالت Ultra",ultra_fail_closed:"Ultra بسته هنگام خطا",ultra_healthcheck:"بررسی سلامت Ultra",core:"هستهٔ موتور",smart:"انتخاب هوشمند",padding:"پدینگ ترافیک",sni_rotation:"چرخش SNI",fingerprint_random:"اثر انگشت تصادفی",leak_test:"تست نشت",integrity_hash:"هش یکپارچگی",kill_switch:"Kill Switch",per_user_cap:"سقف هر کاربر",rate_limit:"محدودیت نرخ",encrypted_backup:"بکاپ رمزنگاری‌شده",update_rollback:"بازگشت آپدیت",cdn_fronting:"فرانت CDN",clean_ip_scan:"اسکن آی‌پی تمیز",fragment:"فرگمنت",backup_failover:"خروجی پشتیبان",ip_rotation:"چرخش آی‌پی",proto_reality:"پروتکل Reality",proto_xhttp:"پروتکل XHTTP",proto_grpc:"پروتکل gRPC",proto_trojan:"پروتکل Trojan",proto_ss2022:"پروتکل Shadowsocks 2022",proto_hysteria2:"پروتکل Hysteria2",proto_wireguard:"پروتکل WireGuard",proto_tuic:"پروتکل TUIC",proto_mtproto:"پروتکل MTProto",proto_socks:"پروتکل SOCKS",proto_http_proxy:"پروکسی HTTP",proto_cdn:"پروتکل CDN",proto_warp:"خروجی WARP",proto_tor_exit:"خروجی Tor",proto_stealth:"پروتکل Stealth",ipv4_tunnel:"تونل IPv4",ipv6_tunnel:"تونل IPv6"};
 let draftSettings = {};
+let settingsLoaded = false; // Save stays locked until a load succeeds
 function settingsDirty() {
   const s = state.settings || {};
   return Object.keys(draftSettings).some((k) => draftSettings[k] !== s[k]);
 }
-function paintSave() { const b = $("#save-settings"); if (b) b.disabled = !settingsDirty(); }
+function paintSave() {
+  const b = $("#save-settings"); if (!b) return;
+  b.disabled = !settingsLoaded || !settingsDirty();
+  b.title = settingsLoaded ? "" : "اول تنظیمات باید از سرور خوانده شود";
+}
+function showSettingsLoadError(err) {
+  const el = $("#settings-load-error"); if (!el) return;
+  el.hidden = !err;
+  el.textContent = err
+    ? "خطا در بارگذاری تنظیمات از سرور (" + (err.message || err) +
+      ")؛ ذخیره تا بارگذاری موفق غیرفعال است تا تنظیمات فعلی سرور بازنویسی نشود."
+    : "";
+}
 function renderSettings() {
   const s = state.settings || {};
   draftSettings = { ...s };
@@ -549,6 +575,7 @@ $("#settings-rows").addEventListener("click", (e) => {
   paintSave();
 });
 $("#save-settings").addEventListener("click", async () => {
+  if (!settingsLoaded) return;
   try {
     await api("/api/settings", { method: "POST", body: draftSettings });
     await loadSettings(); renderSettings();
@@ -583,8 +610,17 @@ async function loadUsers() {
   state.users = asList(await api("/api/users"), "users");
 }
 async function loadSettings() {
-  const s = await api("/api/settings");
-  state.settings = (s && typeof s === "object") ? (s.toggles || s.settings || s) : {};
+  try {
+    const s = await api("/api/settings");
+    state.settings = (s && typeof s === "object") ? (s.toggles || s.settings || s) : {};
+    settingsLoaded = true;
+    showSettingsLoadError(null);
+  } catch (err) {
+    settingsLoaded = false;
+    showSettingsLoadError(err);
+    paintSave();
+    throw err;
+  }
 }
 function renderAll() {
   renderRuntime();
@@ -736,7 +772,10 @@ function adsSection() {
   };
   const live = element("span", "—", "pill");
   const save = element("button", "ذخیرهٔ تبلیغ", "btn"); save.type = "button";
-  const msg = element("span", "", "mut");
+  save.disabled = true; // locked until the current ad loads successfully
+  let adsLoaded = false;
+  const msg = element("span", "در حال بارگذاری تبلیغات…", "mut");
+  msg.setAttribute("role", "status");
   const actions = element("div", "", "row");
   actions.append(save, live, msg);
   // Live preview: exactly the banner users will see.
@@ -787,8 +826,16 @@ function adsSection() {
     live.textContent = data?.live_now ? "الان زنده است" : "الان نشان داده نمی‌شود";
     paintPreview();
   };
-  request("/api/note/admin").then(show, () => paintPreview());
+  const loadAds = () => request("/api/note/admin").then((data) => {
+    show(data); adsLoaded = true; save.disabled = false; msg.textContent = "";
+  }, (err) => {
+    paintPreview(); adsLoaded = false; save.disabled = true;
+    msg.textContent = "خطا در بارگذاری تبلیغات (" + (err?.message || "نامشخص") +
+      ")؛ ذخیره تا بارگذاری موفق غیرفعال است.";
+  });
+  loadAds();
   save.addEventListener("click", async () => {
+    if (!adsLoaded) return;
     const payload = {
       enabled: enabled.checked, text: text.value, link: link.value, image: image.value,
       image_external: imageExternal.checked,
@@ -814,7 +861,7 @@ function adsSection() {
       }, "Panel token (GAK_PANEL_TOKEN):");
       if (!response.ok) throw new Error("save failed");
       msg.textContent = "ذخیره شد ✅";
-      request("/api/note/admin").then(show, () => {});
+      loadAds().then(() => { if (adsLoaded) msg.textContent = "ذخیره شد ✅"; });
     } catch { msg.textContent = "خطا: متن و لینک‌های https (از جمله لینک حمایت) را بررسی کن"; }
   });
   const grid = element("div", "", "form-grid");
@@ -951,6 +998,7 @@ function bridgeSection() {
   const save = btn("ذخیرهٔ ماژول", () => vpngatePost("/api/bridge/admin", {
     enabled: enabled.checked, allow_direct: allowDirect.checked,
   }));
+  save.disabled = true; // locked until bridge state loads successfully
   const add = btn("افزودن و تست خروجی", () => vpngatePost("/api/bridge/exit", {
     kind: kind.value, label: label.value.trim(), host: host.value.trim(),
     port: Number(port.value), group: Number(group.value),
@@ -962,13 +1010,18 @@ function bridgeSection() {
     if (!v || typeof v !== "object" || !("exits" in v)) { poll(); return; }
     enabled.checked = !!v.enabled;
     allowDirect.checked = !!v.allow_direct;
+    save.disabled = false;
     const rows = (v.exits || []).map((e) =>
       `${e.label} (${e.kind}) گروه ${faNum(e.group)} — ${e.healthy ? "سالم ✅" : "ناسالم ❌"}${e.last_error ? " · " + e.last_error : ""}`);
     status.textContent = "وضعیت: " + (v.enabled ? "روشن" : "خاموش")
       + ` — ${faNum(v.healthy_count)} خروجی سالم از ${faNum((v.exits || []).length)}`
       + (rows.length ? " · " + rows.join(" | ") : " · هنوز خروجی‌ای نیست");
   };
-  const poll = () => request("/api/bridge").then(show, () => {});
+  const poll = () => request("/api/bridge").then(show, (err) => {
+    save.disabled = true;
+    status.textContent = "خطا در بارگذاری GrandBridge (" + (err?.message || "نامشخص") +
+      ")؛ ذخیرهٔ ماژول تا بارگذاری موفق غیرفعال است.";
+  });
   const grid = element("div", "", "form-grid");
   grid.append(mk("روشن", enabled), mk("اجازهٔ مستقیم هنگام خطا (خطرناک)", allowDirect),
     mk("نوع منبع", kind), mk("نام خروجی", label), mk("میزبان آداپتر", host),
@@ -1077,6 +1130,7 @@ function rescueSection() {
     max_rescued_users: Number(maxUsers.value), rescue_gb: Number(rescueGb.value),
     rescue_days: Number(rescueDays.value), fail_threshold: Number(threshold.value),
   }));
+  save.disabled = true; // locked until rescue state loads successfully
   const invite = btn("ساخت کد دعوت", async () => {
     const r = await vpngatePost("/api/rescue/invite", {});
     inviteCode.value = r.invite_code || "";
@@ -1093,6 +1147,7 @@ function rescueSection() {
   const revoke = btn("لغو کامل (فوری)", () => vpngatePost("/api/rescue/revoke", {}), "btn-danger");
   const show = (st) => {
     if (!st || typeof st !== "object" || !("enabled" in st)) { poll(); return; }
+    save.disabled = false;
     enabled.checked = !!st.enabled; role.value = st.role || "backup";
     if (document.activeElement !== peerUrl) peerUrl.value = st.peer_url || "";
     if (document.activeElement !== peerName) peerName.value = st.peer_name || "";
@@ -1106,7 +1161,11 @@ function rescueSection() {
       : `جفت‌شده با ${st.peer_name || "سرور مقابل"} — ${faNum(st.rescued_users)} کاربر در اسنپ‌شات، خطای پیاپی: ${faNum(st.consecutive_failures)}`)
       + (st.last_error ? ` · آخرین خطا: ${st.last_error}` : "");
   };
-  const poll = () => request("/api/rescue/admin").then(show, () => {});
+  const poll = () => request("/api/rescue/admin").then(show, (err) => {
+    save.disabled = true;
+    status.textContent = "خطا در بارگذاری نجات اشتراک (" + (err?.message || "نامشخص") +
+      ")؛ ذخیره تا بارگذاری موفق غیرفعال است.";
+  });
   const grid = element("div", "", "form-grid");
   grid.append(mk("روشن", enabled), mk("نقش", role),
     mk("آدرس سرور مقابل", peerUrl), mk("نام سرور مقابل", peerName),

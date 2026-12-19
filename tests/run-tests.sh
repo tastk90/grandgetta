@@ -365,6 +365,31 @@ grep -qF 'custom:' ui/panel.js && grep -qF 'value="custom"' ui/preview.html \
   && grep -qF 'getElementById("page-dash")' ui/panel.js \
   && ! grep -qF 'u.total' ui/panel.js \
   && pass "panel polish: custom goal, mobile more, hash, RTL/LTR, token dialog" || fail "panel polish"
+# Panel maturity: toast centered physically (no RTL clipping), every
+# Save locked until its load succeeds (with the load error shown),
+# subscription 401 vs 5xx copy + copy/QR locked while inactive,
+# simple preset cannot open ads/sales via hash, whole goal card is
+# the touch target at >=44px.
+grep -qF '.toast{position:fixed;bottom:26px;left:50%;right:auto;transform:translate(-50%,16px)' ui/panel-v27.css \
+  && grep -qF '.toast.show{opacity:1;transform:translate(-50%,0)}' ui/panel-v27.css \
+  && ! grep -qF 'inset-inline-start:50%' ui/panel-v27.css \
+  && grep -qF 'settingsLoaded' ui/panel.js \
+  && grep -qF 'id="settings-load-error"' ui/preview.html \
+  && grep -qF 'id="save-settings" disabled' ui/preview.html \
+  && grep -qF 'adsLoaded' ui/panel.js \
+  && grep -qF 'خطا در بارگذاری تبلیغات' ui/panel.js \
+  && grep -qF 'خطا در بارگذاری GrandBridge' ui/panel.js \
+  && grep -qF 'خطا در بارگذاری نجات اشتراک' ui/panel.js \
+  && grep -qF 'SIMPLE_BLOCKED_PAGES' ui/panel.js \
+  && grep -qF 'closest(".goal-card")' ui/panel.js \
+  && grep -qF '.goal-card{cursor:pointer;min-height:44px}' ui/panel-v27.css \
+  && grep -qF '.goal-detail-btn{min-height:44px}' ui/panel-v27.css \
+  && grep -qF 'r.status===401' ui/subscription.html \
+  && grep -qF 'سرور موقتاً پاسخ نمی‌دهد' ui/subscription.html \
+  && grep -qF 'function setSubActive' ui/subscription.html \
+  && grep -qF 'id="copy-link" type="button" disabled' ui/subscription.html \
+  && grep -qF 'id="show-qr-m" type="button" disabled' ui/subscription.html \
+  && pass "panel maturity: toast, save gating, sub 401/5xx, preset guard, goal touch" || fail "panel maturity"
 # UI-remaining review fixes: zero chart bar stays 0%, charts reuse the
 # already-loaded state (no /api/users refetch+sort every 30s), login
 # dialog follows theme tokens, ad images send no referrer, site uses

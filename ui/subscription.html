@@ -36,9 +36,9 @@
 <p class="hint">همین یک لینک، همهٔ کانفیگ‌هایت را داخل خودش دارد و برنامهٔ اتصال خودش به‌روزش می‌کند؛ لازم نیست هر بار کانفیگ تازه بگیری.</p>
 <div class="linkrow">
 <div class="linkbox"><code id="link-text">••••••••••••••••••••</code>
-<button class="eye" id="toggle-link" type="button" aria-pressed="false"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-eye"/></svg><span id="toggle-link-label">نمایش</span></button></div>
-<button class="btn primary" id="copy-link" type="button"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-copy"/></svg>کپی لینک اشتراک</button>
-<button class="btn ghost" id="show-qr" type="button"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-qr"/></svg>QR</button>
+<button class="eye" id="toggle-link" type="button" aria-pressed="false" disabled><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-eye"/></svg><span id="toggle-link-label">نمایش</span></button></div>
+<button class="btn primary" id="copy-link" type="button" disabled><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-copy"/></svg>کپی لینک اشتراک</button>
+<button class="btn ghost" id="show-qr" type="button" disabled><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-qr"/></svg>QR</button>
 </div>
 <p class="privacy"><svg class="ic alert-ic" aria-hidden="true" focusable="false"><use href="#i-alert"/></svg><span>این لینک مثل <b>رمز عبور</b> است؛ هر کس آن را داشته باشد از حجم تو استفاده می‌کند. در گروه و اسکرین‌شات منتشرش نکن.</span></p>
 <div class="steps">
@@ -80,8 +80,8 @@
 </dialog>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="stickybar">
-<button class="btn primary" id="copy-link-m" type="button"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-copy"/></svg>کپی لینک اشتراک</button>
-<button class="btn ghost" id="show-qr-m" type="button"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-qr"/></svg>QR</button>
+<button class="btn primary" id="copy-link-m" type="button" disabled><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-copy"/></svg>کپی لینک اشتراک</button>
+<button class="btn ghost" id="show-qr-m" type="button" disabled><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-qr"/></svg>QR</button>
 </div>
 
 <script>
@@ -90,9 +90,26 @@ const tok=new URLSearchParams(location.hash.slice(1)).get('token')||'';
 const hdr=tok?{Authorization:'Bearer '+tok}:{};
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fa=n=>Number(n).toLocaleString('fa-IR',{maximumFractionDigits:2});
-function load(){fetch('/api/me',{headers:hdr}).then(async r=>{
- if(!r.ok){document.getElementById('me-name').textContent=tok?'توکن نامعتبر، منقضی یا کاربر غیرفعال است.':'لینک اشتراک کامل نیست (توکن ندارد).';
-  const st=document.getElementById('me-state');st.textContent='غیرفعال';st.className='pill acc';warn('red','این اشتراک فعال نیست؛ برای تمدید یا فعال‌سازی با مدیر در تماس باش.');return;}
+let subActive=false;
+// Copy/QR/reveal locked until the subscription is confirmed active.
+function setSubActive(on){subActive=!!on;const q=id=>document.getElementById(id);
+ ['copy-link','copy-link-m','show-qr','show-qr-m','toggle-link'].forEach(id=>q(id).disabled=!subActive);
+ if(!subActive){q('link-text').textContent='••••••••••••••••••••';
+  q('toggle-link-label').textContent='نمایش';
+  q('toggle-link').setAttribute('aria-pressed','false');
+  if(q('qr-dialog').open)q('qr-dialog').close();
+  document.querySelector('.stickybar')?.classList.remove('show');}}
+function load(){setSubActive(false);fetch('/api/me',{headers:hdr}).then(async r=>{
+ if(!r.ok){setSubActive(false);const st=document.getElementById('me-state');st.className='pill acc';
+  if(r.status===401||r.status===403){
+   document.getElementById('me-name').textContent=tok?'توکن نامعتبر، منقضی یا کاربر غیرفعال است.':'لینک اشتراک کامل نیست (توکن ندارد).';
+   st.textContent='غیرفعال';
+   warn('red','این اشتراک فعال نیست؛ برای تمدید یا فعال‌سازی با مدیر در تماس باش.');}
+  else{ // 5xx: server trouble, sub may still be fine
+   document.getElementById('me-name').textContent='سرور موقتاً پاسخ نمی‌دهد';
+   st.textContent='نامشخص';
+   warn('amber','خطای سرور ('+fa(r.status)+')؛ اشتراکت لزوماً غیرفعال نیست؛ چند دقیقه دیگر «به‌روزرسانی وضعیت» را بزن.');}
+  return;}
  const u=await r.json();const st=document.getElementById('me-state');
  st.textContent=u.disabled?'غیرفعال':'فعال';st.className='pill'+(u.disabled?' acc':'');const used=u.used_bytes/1073741824;
  const left=u.volume_gb?Math.max(0,u.volume_gb-used):null;
@@ -119,7 +136,8 @@ const dl=u.expiry_unix?Math.ceil((u.expiry_unix-Date.now()/1000)/86400):null;
  else if(dl!==null&&dl<=3)warn('amber','فقط '+fa(dl)+' روز تا انقضای اشتراک مانده است.');
  else if(u.volume_gb&&pct>=80)warn('amber',fa(Math.round(pct))+'٪ حجم اشتراک مصرف شده است؛ حواست به باقی‌مانده باشد.');
  else warn('','');
-}).catch(()=>{document.getElementById('me-name').textContent='ارتباط با سرور قطع است';
+ setSubActive(!u.disabled&&!(dl!==null&&dl<=0)&&!(left!==null&&left<=0));
+}).catch(()=>{setSubActive(false);document.getElementById('me-name').textContent='ارتباط با سرور قطع است';
  const st=document.getElementById('me-state');st.textContent='نامشخص';st.className='pill acc';
  warn('amber','وضعیت اشتراک معلوم نیست؛ اینترنتت را بررسی کن و «به‌روزرسانی وضعیت» را بزن.');});
 fetch('/api/configs15',{headers:hdr}).then(r=>{if(!r.ok)throw 0;return r.json();}).then(c=>{
@@ -136,10 +154,12 @@ function warn(kind,msg){const w=document.getElementById('warnbar');
  w.className='warnbar'+(kind?' show '+kind:'');w.textContent=msg;}
 let toastT;function toast(msg){const t=document.getElementById('toast');t.textContent=msg;
  t.classList.add('show');clearTimeout(toastT);toastT=setTimeout(()=>t.classList.remove('show'),2600);}
-async function copyLink(){try{await navigator.clipboard.writeText(location.href);
+async function copyLink(){if(!subActive){toast('اشتراک فعال نیست؛ کپی لینک غیرفعال است.');return;}
+ try{await navigator.clipboard.writeText(location.href);
  toast('لینک اشتراک کپی شد؛ حالا در برنامهٔ اتصال واردش کن.');}
  catch{toast('کپی نشد؛ «نمایش» را بزن و لینک را دستی کپی کن.');}}
-function showQr(){const d=document.getElementById('qr-dialog'),box=document.getElementById('qr-box');
+function showQr(){if(!subActive){toast('اشتراک فعال نیست؛ QR غیرفعال است.');return;}
+ const d=document.getElementById('qr-dialog'),box=document.getElementById('qr-box');
  if(!box.innerHTML){const svg=window.ggQrSvg&&ggQrSvg(location.href);
   box.innerHTML=svg||'<p>لینک برای QR طولانی است؛ از کپی لینک استفاده کن.</p>';}
  if(d.showModal)d.showModal();else d.setAttribute('open','');}
@@ -166,7 +186,7 @@ document.getElementById('refresh').addEventListener('click',()=>{load();toast('�
 // scrolled past the top, so it never covers the connect steps.
 (function(){const bar=document.querySelector('.stickybar'),card=document.querySelector('.connect');
  if(!bar||!card)return;
- const update=()=>bar.classList.toggle('show',card.getBoundingClientRect().bottom<0);
+ const update=()=>bar.classList.toggle('show',subActive&&card.getBoundingClientRect().bottom<0);
  if('IntersectionObserver'in window)new IntersectionObserver(update).observe(card);
  addEventListener('scroll',update,{passive:true});addEventListener('resize',update);update();})();
 </script><script src="/qr.js"></script><script src="/note.js" defer></script></html>
