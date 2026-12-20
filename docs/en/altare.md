@@ -4,6 +4,17 @@ Written for total beginners. Follow it step by step; at the end you have a
 real free Linux server with Grandgetta installed on it.
 Every command is in a code block — hit GitHub's copy button and paste.
 
+## Have an AI agent? Give it this
+
+Copy this prompt and paste it to your agent so it walks you through the setup:
+
+```text
+Read this tutorial and walk me through it step by step: https://github.com/tastk90/grandgetta/blob/feat/cloudflare-tunnel-mode/docs/en/altare.md
+Goal: free Altare server + Grandgetta installed, at most 5 simple commands, everything else clicks in the browser. If I'm on Android, use the Termux (F-Droid) path.
+Rules: no card, no payment, no fake details; never ask me for passwords, tokens, or my SSH private key in chat; I do the sign-up, Discord link, and phone verification myself — you just tell me where to click; don't delete the Altare app; don't buy extra ports — if only the SSH port is available, use the Cloudflare Tunnel method from the tutorial.
+At the end, actually test the panel and the config; don't say "done" until it connects. If you get stuck, say exactly which step and what error.
+```
+
 ## What you get (exact free-plan profile)
 
 ![Real Altare pricing page; first column Always Free with 4 GB memory, 125% CPU, 15 GB disk, 1 server](images/altare/pricing-real.svg)
