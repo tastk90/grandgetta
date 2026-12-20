@@ -4,6 +4,17 @@ Written for total beginners. Follow it step by step; at the end you have a
 real free Linux server with Grandgetta installed on it.
 Every command is in a code block — hit GitHub's copy button and paste.
 
+## Have an AI agent? Give it this
+
+Copy this prompt and paste it to your agent so it walks you through the setup:
+
+```text
+Read this tutorial and walk me through it step by step: https://github.com/tastk90/grandgetta/blob/feat/cloudflare-tunnel-mode/docs/en/altare.md
+Goal: free Altare server + Grandgetta installed, at most 5 simple commands, everything else clicks in the browser. If I'm on Android, use the Termux (F-Droid) path.
+Rules: no card, no payment, no fake details; never ask me for passwords, tokens, or my SSH private key in chat; I do the sign-up, Discord link, and phone verification myself — you just tell me where to click; don't delete the Altare app; don't buy extra ports — if only the SSH port is available, use the Cloudflare Tunnel method from the tutorial.
+At the end, actually test the panel and the config; don't say "done" until it connects. If you get stuck, say exactly which step and what error.
+```
+
 ## What you get (exact free-plan profile)
 
 ![Real Altare pricing page; first column Always Free with 4 GB memory, 125% CPU, 15 GB disk, 1 server](images/altare/pricing-real.svg)
@@ -21,7 +32,12 @@ Every command is in a code block — hit GitHub's copy button and paste.
 | U3 storage | 10 GB, 5 buckets |
 | KV | 1 GB, 3M reads/month |
 
-Pricing: https://altare.gg/en/pricing
+Pricing: https://altare.gg/en/pricing (checked 20 Dec 2026)
+
+> Extra ports (allocations) on Altare are not free: each port is a
+> one-time $0.05 in bolts (daily rewards can cover it). You don't need
+> one: with the Cloudflare Tunnel method in Step 8, the single SSH
+> port is enough.
 
 The Grandgetta panel uses ~3.3 MiB RAM, so almost all of the 4 GB
 stays free for the VPN engine and your users.
@@ -160,24 +176,47 @@ Then open in your browser:
 http://127.0.0.1:12053
 ```
 
-## Let your agent do it for you
+## Step 8: Only the SSH port? Cloudflare Tunnel — the simplest way
 
-If you have an AI agent (like Muse), you don't have to click it all.
-Copy this text and give it to your agent:
+The Altare sandbox has no systemd and extra public ports cost bolts.
+You don't have to buy one: the panel and config stay on the server and
+Cloudflare Tunnel connects outward by itself. Just these three things:
+
+**1. Get a token** (in Cloudflare, no commands):
 
 ```text
-Create an Altare account for me (console.altare.gg) and get the free
-server: Always Free plan (4 GB RAM, 125% CPU, 15 GB disk, 1 server),
-Ubuntu 24.04 Sandbox, name grandgetta, full free resources.
-Take the password only via the secure entry card, never in chat.
-I will do mobile verification and Discord linking myself; you do the
-rest. Add your own SSH public key, connect with ssh and run:
-curl -fsSL grandgetta.xmx.lat/i|bash
-Report the panel URL and server status at the end. No payment, no card.
+Networking → Tunnels → Create a tunnel → Debian (64-bit)
 ```
 
-Safety rules: password only in the secure card/vault, never in chat;
-no fake details; if the site asks for a card, stop and tell the agent.
+Copy only the long token (`eyJ...`). Do not run `service install`.
+
+**2. On the server run this one command** and paste the token when
+asked (it stays hidden, never printed):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/tastk90/grandgetta/main/scripts/cloudflare-tunnel.sh | GG_CF_WIZARD=1 bash -s -- install
+```
+
+It downloads `cloudflared` once, lightweight, runs it, and prints the
+two routes you need to create.
+
+**3. Create those two routes in Cloudflare**
+(`Routes → Add route → Published application`):
+
+```text
+panel.yourdomain.com → http://127.0.0.1:8787
+sub.yourdomain.com   → http://127.0.0.1:8080
+```
+
+Done. The panel opens at `https://panel.yourdomain.com`; there create
+a VLESS + XHTTP inbound on port `8080` with `Mode: packet-up` and
+Full details: [Cloudflare Tunnel tutorial](cloudflare-tunnel.md)
+
+After a server restart, no re-download needed:
+
+```bash
+bash ~/.gak-panel/bin/cloudflare-tunnel.sh restart
+```
 
 ## Quick troubleshooting
 
@@ -242,6 +281,6 @@ bash ~/.grandgetta-install.*/scripts/gak_user_mode.sh logs singbox
 ```
 
 4. Ping the config in your app; it must return a number, not timeout.
-5. With only the SSH port and no extra allocation, the VPN is not
-reachable from outside; only the panel tunnel works. A second
-allocation is required.
+5. With only the SSH port, don't buy an allocation: run Step 8
+(Cloudflare Tunnel); panel and config open from outside with no
+extra port at all.
