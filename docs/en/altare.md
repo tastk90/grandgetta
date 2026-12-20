@@ -207,25 +207,6 @@ After a server restart, no re-download needed:
 bash ~/.gak-panel/bin/cloudflare-tunnel.sh restart
 ```
 
-## Let your agent do it for you
-
-If you have an AI agent (like Muse), you don't have to click it all.
-Copy this text and give it to your agent:
-
-```text
-Create an Altare account for me (console.altare.gg) and get the free
-server: Always Free plan (4 GB RAM, 125% CPU, 15 GB disk, 1 server),
-Ubuntu 24.04 Sandbox, name grandgetta, full free resources.
-Take the password only via the secure entry card, never in chat.
-I will do mobile verification and Discord linking myself; you do the
-rest. Add your own SSH public key, connect with ssh and run:
-curl -fsSL grandgetta.xmx.lat/i|bash
-Report the panel URL and server status at the end. No payment, no card.
-```
-
-Safety rules: password only in the secure card/vault, never in chat;
-no fake details; if the site asks for a card, stop and tell the agent.
-
 ## Quick troubleshooting
 
 - **No Create app button / locked:** mobile verification (step 3) not done.
