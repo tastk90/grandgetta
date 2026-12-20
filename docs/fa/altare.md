@@ -182,7 +182,7 @@ Networking → Tunnels → Create a tunnel → Debian (64-bit)
 (مخفی می‌ماند، چاپ نمی‌شود):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/tastk90/grandgetta/main/scripts/cloudflare-tunnel.sh | bash -s -- install
+curl -fsSL https://raw.githubusercontent.com/tastk90/grandgetta/main/scripts/cloudflare-tunnel.sh | GG_CF_WIZARD=1 bash -s -- install
 ```
 
 خودش `cloudflared` را فقط یک بار و سبک دانلود می‌کند، اجراش می‌کند و
@@ -198,7 +198,6 @@ sub.yourdomain.com   → http://127.0.0.1:8080
 
 تمام. پنل روی `https://panel.yourdomain.com` باز می‌شود؛ آنجا یک
 Inbound ‏VLESS + XHTTP روی پورت `8080` با `Mode: packet-up` و
-`Security: none` بساز و لینک نهایی را با دستور `link` بگیر.
 جزئیات کامل: [آموزش Cloudflare Tunnel](cloudflare-tunnel.md)
 
 بعد از ری‌استارت سرور، بدون دانلود دوباره:

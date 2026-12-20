@@ -15,9 +15,13 @@
 #     passed to cloudflared via its TUNNEL_TOKEN env var only — never on
 #     the command line (visible in `ps`), never printed, never logged.
 #
-# One-command install (asks for the token with hidden input, saves it
-# 0600, downloads cloudflared once, starts the tunnel, prints routes):
-#   curl -fsSL https://raw.githubusercontent.com/tastk90/grandgetta/main/scripts/cloudflare-tunnel.sh | bash -s -- install
+# UI-first install — 3 commands total for the whole setup, everything
+# else is clicks in the browser (Cloudflare dashboard + Grandgetta panel):
+#   1) curl -fsSL grandgetta.xmx.lat/i|bash
+#   2) curl -fsSL https://raw.githubusercontent.com/tastk90/grandgetta/main/scripts/cloudflare-tunnel.sh | GG_CF_WIZARD=1 bash -s -- install
+#   3) open https://panel.yourdomain.com in the browser
+# The wizard pauses at the browser steps and turns the raw panel link
+# into the final client link when you paste it back — no extra commands.
 #
 # Usage:
 #   bash scripts/cloudflare-tunnel.sh install|start|stop|status|restart
@@ -42,6 +46,7 @@ set -uo pipefail
 BASE="${GAK_HOME:-$HOME/.gak-panel}"
 BIN_DIR="$BASE/bin"; RUN_DIR="$BASE/run"; LOG_DIR="$BASE/logs"
 TOKEN_FILE="${GG_CF_TOKEN_FILE:-$BASE/etc/cf-tunnel-token}"
+HOSTS_FILE="$BASE/etc/cf-tunnel-hosts"
 PANEL_PORT="${GG_PANEL_PORT:-8787}"
 XHTTP_PORT="${GG_XHTTP_PORT:-8080}"
 XHTTP_PATH="${GG_XHTTP_PATH:-/grandgetta-xhttp}"
@@ -147,7 +152,9 @@ save_self() {
 }
 
 cmd_install() {
-  echo "Grandgetta Cloudflare Tunnel — one-command install"
+  echo "=================================================================="
+  echo " STEP 1 of 3 — paste the token, the rest is browser clicks"
+  echo "=================================================================="
   local token="${GG_CF_TUNNEL_TOKEN:-}"
   if [ -z "$token" ] && [ -f "$TOKEN_FILE" ]; then
     token="$(read_token 2>/dev/null || true)"
@@ -165,12 +172,34 @@ cmd_install() {
   ( umask 077; mkdir -p "$(dirname "$TOKEN_FILE")"; printf '%s' "$token" > "$TOKEN_FILE" )
   chmod 700 "$(dirname "$TOKEN_FILE")" 2>/dev/null || true
   chmod 600 "$TOKEN_FILE"
+  # Remember the hostnames so `link` later needs no env vars typed again.
+  ( umask 077; mkdir -p "$(dirname "$HOSTS_FILE")"
+    printf 'panel=%s\nsub=%s\npath=%s\n' "$GG_PANEL_HOST" "$GG_SUB_HOST" "$XHTTP_PATH" > "$HOSTS_FILE" )
   GG_CF_TUNNEL_TOKEN="$token" cmd_start
   save_self || echo "note: could not save a local copy of this script; re-run the one command to manage it"
   echo
+  echo "=================================================================="
+  echo " STEP 2 of 3 — in your BROWSER (no more terminal commands)"
+  echo "=================================================================="
   cmd_routes
   echo
-  echo "Manage later:  bash $BIN_DIR/cloudflare-tunnel.sh status|stop|restart|check"
+  echo "Then open the panel in the browser:  https://${GG_PANEL_HOST:-panel.yourdomain.com}"
+  if [ "${GG_CF_WIZARD:-0}" = 1 ]; then
+    local _done="" raw_link=""
+    prompt _done "Press Enter after the two routes + the inbound are created... " || true
+    echo
+    echo "=================================================================="
+    echo " STEP 3 of 3 — paste the raw link from the panel (Enter to skip)"
+    echo "=================================================================="
+    prompt raw_link "Raw vless:// link: " || true
+    if [ -n "$raw_link" ]; then
+      echo
+      echo "Your final client link (copy it into the app):"
+      cmd_link "$raw_link" || echo "could not rewrite that link; check it starts with vless://"
+    fi
+  fi
+  echo
+  echo "Manage later (only if needed):  bash $BIN_DIR/cloudflare-tunnel.sh status|stop|restart|check"
   echo "After a server restart, run that same restart command; nothing re-downloads."
   cmd_check || true
 }
@@ -215,7 +244,21 @@ EOF
 # host:443, security=tls, sni/host=<sub host>, fp=chrome, type=xhttp,
 # mode=packet-up, path=<xhttp path>. Drops fp=unsafe, cs=..., fragment
 # params that cause EOF errors behind Cloudflare.
+load_saved_hosts() {
+  [ -f "$HOSTS_FILE" ] || return 0
+  local k v
+  while IFS='=' read -r k v; do
+    case "$k" in
+      panel) [ -z "${GG_PANEL_HOST:-}" ] && GG_PANEL_HOST="$v" ;;
+      sub)   [ -z "${GG_SUB_HOST:-}" ] && GG_SUB_HOST="$v" ;;
+      path)  [ -z "${GG_XHTTP_PATH:-}" ] && XHTTP_PATH="$v" ;;
+    esac
+  done < "$HOSTS_FILE"
+  export GG_PANEL_HOST="${GG_PANEL_HOST:-}" GG_SUB_HOST="${GG_SUB_HOST:-}"
+}
+
 cmd_link() {
+  load_saved_hosts
   local raw="${1:-}" host="${GG_SUB_HOST:-}"
   [ -n "$raw" ] || die "usage: GG_SUB_HOST=sub.example.com $0 link 'vless://...'"
   [ -n "$host" ] || die "set GG_SUB_HOST=sub.yourdomain.com"

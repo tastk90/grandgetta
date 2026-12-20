@@ -1,110 +1,64 @@
-# Cloudflare Tunnel mode — container server, no systemd, one SSH port
+# Install in 3 commands — the rest is browser clicks
 
-On some container/sandbox servers (like Altare) there is no systemd and
-no extra public port; only SSH is open. In this mode the Grandgetta
-panel and the config stay on `127.0.0.1`, and `cloudflared` dials out
-to Cloudflare itself. No inbound port has to be opened at all.
+For container/sandbox servers with no systemd and only one SSH port
+(e.g. Altare). You open the terminal for these 3 commands only;
+everything else happens in the browser: the Cloudflare dashboard and
+the Grandgetta panel.
 
-Lightweight and on-demand: nothing is downloaded until you run `start`.
-`cloudflared` is fetched once, at that moment, and runs with a single
-http2 connection so it uses little RAM/CPU and avoids Bus errors and
-UDP buffer limits in restricted containers.
-
-## 1. Create the tunnel in Cloudflare (token only)
-
-In the Cloudflare dashboard go to:
-
-```text
-Networking → Tunnels → Create a tunnel → Debian (64-bit)
-```
-
-Copy only the tunnel token (the long `eyJ...` string). Do not run the
-`service install` command; you have no systemd.
-
-## 2. Install with one command
-
-On the server, in the SSH terminal, run this one command:
+## Command 1 — install Grandgetta (server SSH)
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/tastk90/grandgetta/main/scripts/cloudflare-tunnel.sh | bash -s -- install
+curl -fsSL grandgetta.xmx.lat/i|bash
 ```
 
-It then, in order:
+## Command 2 — install the tunnel (same SSH)
 
-1. Asks for the token with hidden input and saves it to
-   `~/.gak-panel/etc/cf-tunnel-token` with `600` permissions; the
-   token is never printed, never logged, and never on the command line.
-2. Asks for the panel and config hostnames (e.g.
-   `panel.yourdomain.com` and `sub.yourdomain.com`; Enter skips).
-3. Downloads `cloudflared` once, only now (lightweight, on demand),
-   and runs it with a single http2 connection.
-4. Prints the two routes to create in Cloudflare and checks the local
-   ports.
-
-Manage it later, and after a server restart, with no re-download:
+First, in the browser, get a token in Cloudflare:
+`Networking → Tunnels → Create a tunnel → Debian (64-bit)` and copy
+only the long token (`eyJ...`). Do not run `service install`.
 
 ```bash
-bash ~/.gak-panel/bin/cloudflare-tunnel.sh status
-bash ~/.gak-panel/bin/cloudflare-tunnel.sh restart
-bash ~/.gak-panel/bin/cloudflare-tunnel.sh stop
-bash ~/.gak-panel/bin/cloudflare-tunnel.sh check
+curl -fsSL https://raw.githubusercontent.com/tastk90/grandgetta/main/scripts/cloudflare-tunnel.sh | GG_CF_WIZARD=1 bash -s -- install
 ```
 
-## 3. Connect your domains in Cloudflare
+The wizard walks you through it: paste the token (hidden), type the
+two hostnames (`panel.yourdomain.com`, `sub.yourdomain.com`), and it
+downloads `cloudflared` once, lightweight, and starts it. Then it
+waits while you finish the browser step.
 
-Inside the tunnel in Cloudflare, under
-`Routes → Add route → Published application`, create exactly these two
-routes (the ones the install command printed):
+## Browser step — clicks only
+
+1. In Cloudflare, inside the tunnel: `Routes → Add route → Published
+application`, create exactly the two routes the wizard printed:
 
 ```text
 panel.yourdomain.com → http://127.0.0.1:8787
 sub.yourdomain.com   → http://127.0.0.1:8080
 ```
 
-If you get DNS errors, check `DNS → Records`: each hostname needs an
-orange-cloud CNAME, and the domain must be Active in Cloudflare.
+2. Open the panel in the browser: `https://panel.yourdomain.com` and
+create an inbound: VLESS, port `8080`, Transport XHTTP, a random
+Path, Mode `packet-up`, Security `none` (TLS is between client and
+Cloudflare; this hop is localhost only), Flow empty.
 
-## 4. Create the VLESS + XHTTP config in the panel
+3. Copy the raw link from the panel, paste it back into the same
+wizard, and it hands you the final client link. No extra command.
 
-Open the panel (`https://panel.yourdomain.com`) and add an inbound:
-
-```text
-Protocol:  VLESS
-Port:      8080
-Transport: XHTTP
-Path:      a random path, e.g. /my-custom-path
-Mode:      packet-up
-Security:  none
-Flow:      empty
-```
-
-`Security: none` is fine here: TLS runs between the client and
-Cloudflare, and this hop is localhost only.
-
-## 5. Final link for the app
-
-The panel's raw link uses the internal port with no TLS. Convert it:
+## Command 3 — only after a server restart (optional)
 
 ```bash
-GG_SUB_HOST=sub.yourdomain.com GG_XHTTP_PATH=/my-custom-path \
-  bash ~/.gak-panel/bin/cloudflare-tunnel.sh link 'vless://...'
+bash ~/.gak-panel/bin/cloudflare-tunnel.sh restart
 ```
 
-Output looks like:
-
-```text
-vless://YOUR_UUID@sub.yourdomain.com:443?encryption=none&security=tls&sni=sub.yourdomain.com&host=sub.yourdomain.com&fp=chrome&type=xhttp&mode=packet-up&path=%2Fmy-custom-path#grandgetta-xhttp-cf
-```
-
-Do not keep extra parameters like `fp=unsafe`, `cs=...`, or fragment
-lengths 0/1; behind Cloudflare they cause EOF errors. The `link`
-command strips them for you.
+No re-download. `status`, `stop` and `check` live there too.
 
 ## Notes
 
-- On Cloudflare's free plan this suits light use and testing; keep
-  your main site domain separate from the tunnel domain.
-- For financial/exchange accounts use a fixed dedicated IP, not a
-  shared datacenter IP.
-- Do not store panel passwords or private keys on free servers.
-- Ports are configurable: `GG_PANEL_PORT` and `GG_XHTTP_PORT`.
+- Lightweight, on demand: nothing downloads until you install the
+  tunnel; it runs with one http2 connection, low RAM, no container
+  Bus error.
+- The token stays hidden: 0600 file, never printed, logged, or in argv.
+- DNS error? `DNS → Records` must show an orange-cloud CNAME for each
+  hostname and the domain must be Active in Cloudflare.
+- Free Cloudflare is for light use/testing; keep your main site domain
+  separate and never store passwords/private keys on free servers.

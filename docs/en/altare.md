@@ -183,7 +183,7 @@ Copy only the long token (`eyJ...`). Do not run `service install`.
 asked (it stays hidden, never printed):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/tastk90/grandgetta/main/scripts/cloudflare-tunnel.sh | bash -s -- install
+curl -fsSL https://raw.githubusercontent.com/tastk90/grandgetta/main/scripts/cloudflare-tunnel.sh | GG_CF_WIZARD=1 bash -s -- install
 ```
 
 It downloads `cloudflared` once, lightweight, runs it, and prints the
@@ -199,7 +199,6 @@ sub.yourdomain.com   → http://127.0.0.1:8080
 
 Done. The panel opens at `https://panel.yourdomain.com`; there create
 a VLESS + XHTTP inbound on port `8080` with `Mode: packet-up` and
-`Security: none`, then get the final link with the `link` command.
 Full details: [Cloudflare Tunnel tutorial](cloudflare-tunnel.md)
 
 After a server restart, no re-download needed:

@@ -103,5 +103,15 @@ check "re-install reuses saved token, no download" \
   'grep -q "saved tunnel token" "$TMP/install2.txt" && [ ! -s "$MOCK_LOG" ]'
 bash "$SCRIPT" stop >/dev/null 2>&1 || true
 
+# 7) UI-first: install shows the 3-step browser flow, saves hostnames,
+#    and `link` then works with no env vars typed again.
+check "install shows step 1 and step 2 browser flow" \
+  'grep -q "STEP 1 of 3" "$TMP/install.txt" && grep -q "STEP 2 of 3" "$TMP/install.txt"'
+check "install saves hostnames for later" \
+  'grep -qx "sub=sub.example.com" "$GAK_HOME/etc/cf-tunnel-hosts"'
+bash "$SCRIPT" link 'vless://11111111-2222-3333-4444-555555555555@127.0.0.1:8080?security=none#raw' > "$TMP/link2.txt"
+check "link uses saved hostname, no env needed" \
+  'grep -q "@sub.example.com:443" "$TMP/link2.txt"'
+
 echo "cloudflare-tunnel: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]
