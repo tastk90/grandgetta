@@ -41,23 +41,62 @@ fn now_s() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs()).unwrap_or(0)
 }
+#[allow(dead_code)] // legacy view; sync uses _seller
 pub fn user_active(u: &J, now: u64) -> bool {
+    user_active_seller(u, now, false)
+}
+/// Seller-aware activity: blocked / daily cap / allowed window /
+/// allowed inbounds additionally exclude the user from the engine
+/// config while the seller module is on. Transient exclusions
+/// (daily/window) never set the permanent `disabled` flag.
+pub fn user_active_seller(u: &J, now: u64, seller_on: bool) -> bool {
     if u.get("disabled").map(|v| v.as_bool()).unwrap_or(false) { return false; }
     let exp = u.get("expiry_unix").map(|v| v.as_f64() as u64).unwrap_or(0);
     if exp > 0 && exp < now { return false; }
     let cap = u.get("volume_gb").map(|v| v.as_f64()).unwrap_or(0.0);
     if cap > 0.0 && u.get("used_bytes").map(|v| v.as_f64()).unwrap_or(0.0)
         >= cap * 1073741824.0 { return false; }
-    !u.get("uuid").map(|v| v.as_str()).unwrap_or("").is_empty()
+    if u.get("uuid").map(|v| v.as_str()).unwrap_or("").is_empty() {
+        return false;
+    }
+    if seller_on {
+        if u.get("blocked").map(|v| v.as_bool()).unwrap_or(false) {
+            return false;
+        }
+        let limits = crate::seller::limits_of(u);
+        if crate::seller::daily_cap_reached(u, &limits, now) { return false; }
+        if !crate::seller::in_window(&limits, now) { return false; }
+        if !crate::seller::inbound_allowed(&limits, INBOUND_TAG) {
+            return false;
+        }
+    }
+    true
 }
+#[allow(dead_code)]
 fn active_users(users: &[J], now: u64) -> Vec<&J> {
-    users.iter().filter(|u| user_active(u, now)).collect()
+    active_users_seller(users, now, false)
+}
+fn active_users_seller(users: &[J], now: u64, seller_on: bool) -> Vec<&J> {
+    users.iter().filter(|u| user_active_seller(u, now, seller_on)).collect()
+}
+fn seller_rule_users<'a>(users: &[&'a J], key: &str) -> Vec<J> {
+    users.iter()
+        .filter(|u| crate::seller::limits_of(u).get(key)
+            .map(|v| v.as_bool()).unwrap_or(false))
+        .map(|u| J::s(u.get("name").map(|v| v.as_str()).unwrap_or("")))
+        .collect()
 }
 
 /// Xray server config: VLESS inbound with one client per active panel
 /// user + loopback-only stats API. Private destinations blocked.
+#[allow(dead_code)] // legacy wrapper, used by tests
 pub fn xray_config(users: &[J], now: u64, listen: &str, port: u16, api_port: u16) -> J {
-    let clients: Vec<J> = active_users(users, now).iter().map(|u| obj(vec![
+    xray_config_seller(users, now, listen, port, api_port, false)
+}
+pub fn xray_config_seller(users: &[J], now: u64, listen: &str, port: u16,
+                          api_port: u16, seller_on: bool) -> J {
+    let active = active_users_seller(users, now, seller_on);
+    let clients: Vec<J> = active.iter().map(|u| obj(vec![
         ("id", J::s(u.get("uuid").map(|v| v.as_str()).unwrap_or(""))),
         ("email", J::s(u.get("name").map(|v| v.as_str()).unwrap_or(""))),
         ("level", J::Num(0.0)),
@@ -78,24 +117,65 @@ pub fn xray_config(users: &[J], now: u64, listen: &str, port: u16, api_port: u16
             obj(vec![("tag", J::s("api")), ("listen", J::s("127.0.0.1")),
                 ("port", J::Num(api_port as f64)), ("protocol", J::s("dokodemo-door")),
                 ("settings", obj(vec![("address", J::s("127.0.0.1"))]))]),
-            obj(vec![("tag", J::s(INBOUND_TAG)), ("listen", J::s(listen)),
-                ("port", J::Num(port as f64)), ("protocol", J::s("vless")),
-                ("settings", obj(vec![("clients", J::Arr(clients)),
-                    ("decryption", J::s("none"))])),
-                ("streamSettings", obj(vec![("network", J::s("tcp")),
-                    ("security", J::s("none"))]))]),
+            {
+                let torrent = if seller_on {
+                    seller_rule_users(&active, "torrent_block") } else { vec![] };
+                let ad = if seller_on {
+                    seller_rule_users(&active, "ad_block") } else { vec![] };
+                let mut inbound = vec![
+                    ("tag", J::s(INBOUND_TAG)), ("listen", J::s(listen)),
+                    ("port", J::Num(port as f64)), ("protocol", J::s("vless")),
+                    ("settings", obj(vec![("clients", J::Arr(clients)),
+                        ("decryption", J::s("none"))])),
+                    ("streamSettings", obj(vec![("network", J::s("tcp")),
+                        ("security", J::s("none"))])),
+                ];
+                // Protocol/domain detection needs sniffing; enable it
+                // only when a seller rule actually uses it.
+                if !torrent.is_empty() || !ad.is_empty() {
+                    inbound.push(("sniffing", obj(vec![
+                        ("enabled", J::Bool(true)),
+                        ("destOverride", J::Arr(vec![
+                            J::s("http"), J::s("tls"), J::s("quic")])),
+                        ("routeOnly", J::Bool(true)),
+                    ])));
+                }
+                obj(inbound)
+            },
         ])),
         ("outbounds", J::Arr(vec![
             obj(vec![("tag", J::s("direct")), ("protocol", J::s("freedom"))]),
             obj(vec![("tag", J::s("blocked")), ("protocol", J::s("blackhole"))]),
         ])),
-        ("routing", obj(vec![("rules", J::Arr(vec![
-            obj(vec![("type", J::s("field")), ("inboundTag", J::Arr(vec![J::s("api")])),
-                ("outboundTag", J::s("api"))]),
-            obj(vec![("type", J::s("field")),
-                ("ip", J::Arr(vec![J::s("geoip:private")])),
-                ("outboundTag", J::s("blocked"))]),
-        ]))])),
+        ("routing", obj(vec![("rules", J::Arr({
+            let mut rules = vec![
+                obj(vec![("type", J::s("field")), ("inboundTag", J::Arr(vec![J::s("api")])),
+                    ("outboundTag", J::s("api"))]),
+                obj(vec![("type", J::s("field")),
+                    ("ip", J::Arr(vec![J::s("geoip:private")])),
+                    ("outboundTag", J::s("blocked"))]),
+            ];
+            if seller_on {
+                let torrent = seller_rule_users(&active, "torrent_block");
+                if !torrent.is_empty() {
+                    rules.push(obj(vec![
+                        ("type", J::s("field")),
+                        ("protocol", J::Arr(vec![J::s("bittorrent")])),
+                        ("user", J::Arr(torrent)),
+                        ("outboundTag", J::s("blocked"))]));
+                }
+                let ad = seller_rule_users(&active, "ad_block");
+                if !ad.is_empty() {
+                    // Needs geosite.dat next to the Xray binary.
+                    rules.push(obj(vec![
+                        ("type", J::s("field")),
+                        ("domain", J::Arr(vec![J::s("geosite:category-ads-all")])),
+                        ("user", J::Arr(ad)),
+                        ("outboundTag", J::s("blocked"))]));
+                }
+            }
+            rules
+        }))])),
     ])
 }
 
@@ -133,7 +213,20 @@ pub fn singbox_config(users: &[J], now: u64, listen: &str, port: u16, api_port: 
 }
 pub fn singbox_config_with_stats(users: &[J], now: u64, listen: &str, port: u16,
                                  api_port: u16, stats: bool) -> J {
-    let active = active_users(users, now);
+    singbox_config_seller(users, now, listen, port, api_port, stats, false)
+}
+/// Small built-in ad-domain list for sing-box (partial by design;
+/// Xray uses the full geosite category when geosite.dat is present).
+pub const AD_DOMAIN_SUFFIXES: [&str; 16] = [
+    "doubleclick.net", "googlesyndication.com", "googleadservices.com",
+    "adservice.google.com", "ads.yahoo.com", "amazon-adsystem.com",
+    "taboola.com", "outbrain.com", "criteo.com", "pubmatic.com",
+    "rubiconproject.com", "openx.net", "smartadserver.com",
+    "adsrvr.org", "moatads.com", "scorecardresearch.com",
+];
+pub fn singbox_config_seller(users: &[J], now: u64, listen: &str, port: u16,
+                             api_port: u16, stats: bool, seller_on: bool) -> J {
+    let active = active_users_seller(users, now, seller_on);
     let sb_users: Vec<J> = active.iter().map(|u| obj(vec![
         ("name", J::s(u.get("name").map(|v| v.as_str()).unwrap_or(""))),
         ("uuid", J::s(u.get("uuid").map(|v| v.as_str()).unwrap_or(""))),
@@ -151,17 +244,41 @@ pub fn singbox_config_with_stats(users: &[J], now: u64, listen: &str, port: u16,
                 ("outbounds", J::Arr(vec![J::s("direct")])),
                 ("users", J::Arr(names))]))]))])));
     }
-    cfg.push(("inbounds", J::Arr(vec![obj(vec![
+    let torrent = if seller_on {
+        seller_rule_users(&active, "torrent_block") } else { vec![] };
+    let ad = if seller_on {
+        seller_rule_users(&active, "ad_block") } else { vec![] };
+    let mut inbound = vec![
         ("type", J::s("vless")), ("tag", J::s(INBOUND_TAG)),
         ("listen", J::s(listen)), ("listen_port", J::Num(port as f64)),
-        ("users", J::Arr(sb_users))])])));
+        ("users", J::Arr(sb_users)),
+    ];
+    if !torrent.is_empty() || !ad.is_empty() {
+        inbound.push(("sniff", J::Bool(true)));
+    }
+    cfg.push(("inbounds", J::Arr(vec![obj(inbound)])));
     cfg.push(("outbounds", J::Arr(vec![
         obj(vec![("type", J::s("direct")), ("tag", J::s("direct"))]),
         obj(vec![("type", J::s("block")), ("tag", J::s("blocked"))]),
     ])));
-    cfg.push(("route", obj(vec![("rules", J::Arr(vec![
+    let mut rules = vec![
         obj(vec![("ip_is_private", J::Bool(true)), ("outbound", J::s("blocked"))]),
-    ])), ("final", J::s("direct"))])));
+    ];
+    if !torrent.is_empty() {
+        rules.push(obj(vec![
+            ("auth_user", J::Arr(torrent)),
+            ("protocol", J::Arr(vec![J::s("bittorrent")])),
+            ("outbound", J::s("blocked"))]));
+    }
+    if !ad.is_empty() {
+        rules.push(obj(vec![
+            ("auth_user", J::Arr(ad)),
+            ("domain_suffix", J::Arr(
+                AD_DOMAIN_SUFFIXES.iter().map(|d| J::s(d)).collect())),
+            ("outbound", J::s("blocked"))]));
+    }
+    cfg.push(("route", obj(vec![("rules", J::Arr(rules)),
+        ("final", J::s("direct"))])));
     obj(cfg)
 }
 
@@ -209,33 +326,69 @@ fn delta(current: u64, baseline: u64) -> u64 {
 /// Fold engine counters into users; enforce cap/expiry. Returns names
 /// newly revoked (cap/expiry) plus already-disabled/expired names that
 /// must be removed from the live engine.
+#[allow(dead_code)] // legacy wrapper, used by tests
 pub fn apply_stats(users: &mut [J], stats: &StatsMap, now: u64)
     -> Vec<String> { apply_stats_prefixed(users, stats, now, "engine") }
 
 /// `prefix` selects the per-engine counter baselines ("engine" for
 /// Xray, "sb_engine" for sing-box) so both engines can be folded into
 /// the same users file without baseline flip-flop double counting.
+#[allow(dead_code)] // legacy wrapper, used by tests
 pub fn apply_stats_prefixed(users: &mut [J], stats: &StatsMap,
     now: u64, prefix: &str) -> Vec<String> {
+    apply_stats_seller(users, stats, now, prefix, false)
+}
+/// Seller-aware fold: billed usage grows by raw delta x multiplier
+/// (raw up/down stay exact), and the same billed delta feeds the
+/// daily counter, which resets on a new panel-timezone day.
+pub fn apply_stats_seller(users: &mut [J], stats: &StatsMap,
+    now: u64, prefix: &str, seller_on: bool) -> Vec<String> {
     let mut revoked = Vec::new();
     for u in users.iter_mut() {
         let name = u.get("name").map(|v| v.as_str().to_string()).unwrap_or_default();
         if let Some(&(up, down)) = stats.get(&name) {
             let mut total_up = u.get("up_bytes").map(|v| v.as_f64() as u64).unwrap_or(0);
             let mut total_down = u.get("down_bytes").map(|v| v.as_f64() as u64).unwrap_or(0);
+            let mut raw_delta: u64 = 0;
             if let Some(up) = up {
                 let base = u.get(&format!("{prefix}_up")).map(|v| v.as_f64() as u64).unwrap_or(0);
+                raw_delta = raw_delta.saturating_add(delta(up, base));
                 total_up = total_up.saturating_add(delta(up, base));
                 u.set(&format!("{prefix}_up"), J::Num(up as f64));
             }
             if let Some(down) = down {
                 let base = u.get(&format!("{prefix}_down")).map(|v| v.as_f64() as u64).unwrap_or(0);
+                raw_delta = raw_delta.saturating_add(delta(down, base));
                 total_down = total_down.saturating_add(delta(down, base));
                 u.set(&format!("{prefix}_down"), J::Num(down as f64));
             }
             u.set("up_bytes", J::Num(total_up as f64));
             u.set("down_bytes", J::Num(total_down as f64));
-            u.set("used_bytes", J::Num(total_up.saturating_add(total_down) as f64));
+            if seller_on {
+                let limits = crate::seller::limits_of(u);
+                let mult = limits.get("multiplier")
+                    .map(|v| v.as_f64()).unwrap_or(1.0);
+                let billed_delta = raw_delta as f64 * mult;
+                let billed = u.get("billed_bytes").map(|v| v.as_f64())
+                    .unwrap_or_else(|| u.get("used_bytes")
+                        .map(|v| v.as_f64()).unwrap_or(0.0))
+                    + billed_delta;
+                u.set("billed_bytes", J::Num(billed));
+                u.set("used_bytes", J::Num(billed));
+                let tz = limits.get("_tz_offset_min")
+                    .map(|v| v.as_f64() as i64).unwrap_or(210);
+                let today = crate::seller::day_number(now, tz);
+                let day = u.get("daily_day").map(|v| v.as_f64() as i64)
+                    .unwrap_or(-1);
+                let daily = if day == today {
+                    u.get("daily_used_bytes").map(|v| v.as_f64()).unwrap_or(0.0)
+                } else { 0.0 } + billed_delta;
+                u.set("daily_day", J::Num(today as f64));
+                u.set("daily_used_bytes", J::Num(daily));
+            } else {
+                u.set("used_bytes",
+                      J::Num(total_up.saturating_add(total_down) as f64));
+            }
         }
         let exp = u.get("expiry_unix").map(|v| v.as_f64() as u64).unwrap_or(0);
         let cap = u.get("volume_gb").map(|v| v.as_f64()).unwrap_or(0.0);
@@ -252,7 +405,9 @@ pub fn apply_stats_prefixed(users: &mut [J], stats: &StatsMap,
                 u.set("engine_cut_pending", J::Bool(true));
             }
         }
-        if !user_active(u, now) && !name.is_empty() { revoked.push(name); }
+        if !user_active_seller(u, now, seller_on) && !name.is_empty() {
+            revoked.push(name);
+        }
     }
     revoked
 }
@@ -296,6 +451,9 @@ pub struct SyncOpts {
     pub singbox_api: Option<String>,
     pub singbox_bin: String,
     pub restart_cmd: Option<String>,
+    /// Optional Xray access-log path for seller IP-limit
+    /// enforcement + connection report (GAK_XRAY_ACCESS_LOG).
+    pub access_log: Option<PathBuf>,
 }
 
 /// Run a command with a hard timeout (kills the child on expiry).
@@ -414,29 +572,55 @@ pub fn sync(opts: &SyncOpts) -> Result<J, String> {
         }
     }
     let now = now_s();
-    let (users, revoked, cut_pending) = {
+    let seller_on = crate::seller::enabled(&opts.users_file);
+    // Access-log tail (bounded read) for seller IP enforcement.
+    let access_text: Option<String> = if seller_on {
+        opts.access_log.as_ref().and_then(|path| {
+            use std::io::{Read, Seek, SeekFrom};
+            let mut f = std::fs::File::open(path).ok()?;
+            let len = f.metadata().ok()?.len();
+            let start = len.saturating_sub(1024 * 1024);
+            f.seek(SeekFrom::Start(start)).ok()?;
+            let mut buf = String::new();
+            f.read_to_string(&mut buf).ok()?;
+            Some(buf)
+        })
+    } else { None };
+    let (users, revoked, cut_pending, ip_limit_disabled) = {
         let _file_lock = lock_file_for(&opts.users_file)?;
         let mut users = load_users_file(&opts.users_file)?;
-        let mut revoked = apply_stats(&mut users, &stats, now);
+        let mut revoked = apply_stats_seller(&mut users, &stats, now,
+                                             "engine", seller_on);
         if singbox_queried {
-            for name in apply_stats_prefixed(&mut users, &sb_counters, now, "sb_engine") {
+            for name in apply_stats_seller(&mut users, &sb_counters, now,
+                                           "sb_engine", seller_on) {
                 if !revoked.contains(&name) { revoked.push(name); }
             }
         }
+        let ip_limit_disabled = match &access_text {
+            Some(text) => crate::seller::apply_access_log(
+                &opts.users_file, &mut users, text, now),
+            None => Vec::new(),
+        };
+        for name in &ip_limit_disabled {
+            if !revoked.contains(name) { revoked.push(name.clone()); }
+        }
         store_users_file(&opts.users_file, &users)?;
         if let Some(p) = &opts.xray_config {
-            write_secret_file(p, &xray_config(&users, now, &opts.listen, opts.port,
-                opts.api_port).render())?;
+            write_secret_file(p, &xray_config_seller(
+                &users, now, &opts.listen, opts.port, opts.api_port,
+                seller_on).render())?;
         }
         if let Some(p) = &opts.singbox_config {
-            write_secret_file(p, &singbox_config_with_stats(&users, now, &opts.listen,
-                opts.port, opts.api_port, sb_stats).render())?;
+            write_secret_file(p, &singbox_config_seller(
+                &users, now, &opts.listen, opts.port, opts.api_port,
+                sb_stats, seller_on).render())?;
         }
         let cut_pending: Vec<String> = users.iter()
             .filter(|u| u.get("engine_cut_pending").map(|v| v.as_bool()).unwrap_or(false))
             .map(|u| u.get("name").map(|v| v.as_str().to_string()).unwrap_or_default())
             .collect();
-        (users, revoked, cut_pending)
+        (users, revoked, cut_pending, ip_limit_disabled)
     };
     // Live revocation: remove revoked users from the running engine so
     // new connections are denied immediately, not only after restart.
@@ -491,7 +675,7 @@ pub fn sync(opts: &SyncOpts) -> Result<J, String> {
         ("used_bytes", u.get("used_bytes").cloned().unwrap_or(J::Num(0.0))),
         ("up_bytes", u.get("up_bytes").cloned().unwrap_or(J::Num(0.0))),
         ("down_bytes", u.get("down_bytes").cloned().unwrap_or(J::Num(0.0))),
-        ("active", J::Bool(user_active(u, now))),
+        ("active", J::Bool(user_active_seller(u, now, seller_on))),
         ("disabled_reason", u.get("disabled_reason").cloned().unwrap_or(J::Null)),
     ])).collect();
     Ok(obj(vec![
@@ -512,6 +696,18 @@ pub fn sync(opts: &SyncOpts) -> Result<J, String> {
         ("cut_pending", J::Arr(cut_pending.iter().map(|n| J::s(n)).collect())),
         ("revoked", J::Arr(revoked.iter().map(|n| J::s(n)).collect())),
         ("live_removed", J::Arr(live_removed.iter().map(|n| J::s(n)).collect())),
+        ("seller_enabled", J::Bool(seller_on)),
+        ("ip_limit_disabled", J::Arr(
+            ip_limit_disabled.iter().map(|n| J::s(n)).collect())),
+        ("access_log", J::s(if !seller_on {
+            "NOT RUN: seller module off"
+        } else if opts.access_log.is_none() {
+            "NOT RUN: pass --access-log / GAK_XRAY_ACCESS_LOG for engine-side IP-limit enforcement"
+        } else if access_text.is_some() {
+            "read (source IPs only; destinations discarded)"
+        } else {
+            "configured but unreadable"
+        })),
         ("users", J::Arr(report_users)),
     ]))
 }
@@ -541,6 +737,8 @@ pub fn regen_from_env(users_file: &Path) -> Result<bool, String> {
         // restart the engine and drop every live connection. The
         // periodic engine-sync performs pending cuts.
         restart_cmd: None,
+        access_log: std::env::var("GAK_XRAY_ACCESS_LOG").ok()
+            .filter(|s| !s.is_empty()).map(PathBuf::from),
     };
     match sync(&opts) {
         Ok(report) => regen_result(&report),
@@ -589,6 +787,9 @@ pub fn run(args: &[String]) -> i32 {
             .unwrap_or_else(|| "sing-box".into()),
         restart_cmd: arg(args, "--restart-cmd").map(|s| s.to_string())
             .or_else(|| std::env::var("GAK_ENGINE_RESTART_CMD").ok().filter(|s| !s.is_empty())),
+        access_log: arg(args, "--access-log").map(PathBuf::from)
+            .or_else(|| std::env::var("GAK_XRAY_ACCESS_LOG").ok()
+                .filter(|s| !s.is_empty()).map(PathBuf::from)),
     };
     match sync(&opts) {
         Ok(report) => { println!("{}", report.render()); 0 }
@@ -730,5 +931,91 @@ mod tests {
         apply_stats(&mut users, &stats, 1001);
         apply_stats(&mut users, &stats, 1002);
         assert!(!users[0].get("engine_cut_pending").unwrap().as_bool());
+    }
+
+    #[test] fn seller_multiplier_daily_window_blocked_enforced() {
+        let mut ali = user("ali", 0.0, 0);
+        ali.set("limits", crate::seller::validate_limits(
+            &crate::helpers::parse_json(
+                "{\"multiplier\":2,\"daily_cap_gb\":0.000001}").unwrap(),
+            210).unwrap());
+        let mut sara = user("sara", 0.0, 0);
+        sara.set("blocked", J::Bool(true));
+        let mut reza = user("reza", 0.0, 0);
+        // Window 00:00-00:01 Tehran; `now` below is midday Tehran.
+        reza.set("limits", crate::seller::validate_limits(
+            &crate::helpers::parse_json(
+                "{\"window_start_min\":0,\"window_end_min\":1}").unwrap(),
+            210).unwrap());
+        let mut users = vec![ali, sara, reza];
+        let now = 86400 * 20000 + 10 * 3600; // 13:30 Tehran
+        let stats = parse_stats(r#"{"stat":[
+            {"name":"user>>>ali>>>traffic>>>downlink","value":"1000"}]}"#)
+            .unwrap();
+        let revoked = apply_stats_seller(&mut users, &stats, now, "engine", true);
+        // Raw counter exact, billed doubled, daily cap (1073 bytes) hit.
+        assert_eq!(users[0].get("down_bytes").unwrap().as_f64(), 1000.0);
+        assert_eq!(users[0].get("used_bytes").unwrap().as_f64(), 2000.0);
+        assert_eq!(users[0].get("daily_used_bytes").unwrap().as_f64(), 2000.0);
+        assert!(revoked.contains(&"ali".to_string()), "daily cap revokes");
+        assert!(revoked.contains(&"sara".to_string()), "blocked revokes");
+        assert!(revoked.contains(&"reza".to_string()), "outside window revokes");
+        // Transient: none of them is permanently disabled.
+        for u in &users {
+            assert!(!u.get("disabled").map(|v| v.as_bool()).unwrap_or(false));
+        }
+        // All three excluded from both engine configs.
+        let cfg = xray_config_seller(&users, now, "127.0.0.1", 10443, 10085, true)
+            .render();
+        assert!(!cfg.contains("\"ali\"") && !cfg.contains("sara")
+            && !cfg.contains("reza"), "{cfg}");
+        let sb = singbox_config_seller(&users, now, "127.0.0.1", 10443,
+                                       10086, false, true).render();
+        assert!(!sb.contains("ali") && !sb.contains("sara"), "{sb}");
+        // Module off: seller limits do not exclude anyone.
+        assert!(user_active_seller(&users[1], now, false));
+        // Next day the daily cap resets: ali active again.
+        assert!(user_active_seller(&users[0], now + 86400, true));
+    }
+    #[test] fn seller_torrent_and_ad_rules_in_engine_configs() {
+        let mut ali = user("ali", 0.0, 0);
+        ali.set("limits", crate::seller::validate_limits(
+            &crate::helpers::parse_json(
+                "{\"torrent_block\":true,\"ad_block\":true}").unwrap(),
+            210).unwrap());
+        let users = vec![ali, user("sara", 0.0, 0)];
+        let now = 86400 * 20000;
+        let cfg = xray_config_seller(&users, now, "127.0.0.1", 10443, 10085, true)
+            .render();
+        assert!(cfg.contains("\"bittorrent\"") && cfg.contains("\"ali\""),
+            "{cfg}");
+        assert!(cfg.contains("geosite:category-ads-all"), "{cfg}");
+        assert!(cfg.contains("sniffing"), "sniffing on when rules need it");
+        // Sara is not in the torrent/ad user lists.
+        let torrent_at = cfg.find("bittorrent").unwrap();
+        assert!(!cfg[torrent_at..].contains("\"sara\"")
+            || cfg[torrent_at..].find("sara").unwrap()
+                > cfg[torrent_at..].find("blocked").unwrap());
+        let sb = singbox_config_seller(&users, now, "127.0.0.1", 10443,
+                                       10086, false, true).render();
+        assert!(sb.contains("\"auth_user\":[\"ali\"]"), "{sb}");
+        assert!(sb.contains("bittorrent") && sb.contains("doubleclick.net"));
+        assert!(sb.contains("\"sniff\":true"));
+        // Module off: no seller rules, no sniffing (legacy config).
+        let plain = xray_config_seller(&users, now, "127.0.0.1", 10443, 10085,
+                                       false).render();
+        assert!(!plain.contains("bittorrent") && !plain.contains("sniffing"));
+    }
+    #[test] fn seller_inbound_allowlist_excludes_user() {
+        let mut ali = user("ali", 0.0, 0);
+        ali.set("limits", crate::seller::validate_limits(
+            &crate::helpers::parse_json(
+                "{\"inbounds\":[\"some-other-inbound\"]}").unwrap(),
+            210).unwrap());
+        let now = 86400 * 20000;
+        assert!(!user_active_seller(&ali, now, true));
+        let cfg = xray_config_seller(&[ali], now, "127.0.0.1", 10443, 10085,
+                                     true).render();
+        assert!(!cfg.contains("\"ali\""), "{cfg}");
     }
 }

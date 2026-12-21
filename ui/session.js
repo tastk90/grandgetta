@@ -23,16 +23,22 @@
       dlg = document.createElement("dialog"); dlg.id = "gg-login";
       dlg.style.cssText = "margin:auto;border:1px solid var(--line,#D8DFCE);border-radius:16px;padding:24px;max-width:min(92vw,380px);font-family:Inter,Vazirmatn,sans-serif;background:var(--surface,#fff);color:var(--ink,#202A27)";
       dlg.innerHTML = '<form method="dialog"><h2 style="margin:0 0 6px;font-size:19px">ورود به پنل Grandgetta</h2>' +
-        '<p style="margin:0 0 14px;color:var(--muted,#546E5F);font-size:14px;line-height:1.9">توکن پنل را وارد کن.</p>' +
-        '<label style="display:block;font-size:13px;font-weight:600">توکن پنل<input id="gg-login-token" type="password" autocomplete="current-password" dir="ltr" style="display:block;width:100%;box-sizing:border-box;margin-top:6px;min-height:44px;border:1px solid var(--line,#D8DFCE);border-radius:10px;padding:9px 12px;font:inherit;background:var(--bg,#F3F5EF);color:var(--ink,#202A27)"></label>' +
+        '<p style="margin:0 0 14px;color:var(--muted,#546E5F);font-size:14px;line-height:1.9">مدیر اصلی: فقط توکن پنل. نماینده: نام کاربری و رمز نماینده.</p>' +
+        '<label style="display:block;font-size:13px;font-weight:600;margin-bottom:10px">نام کاربری نماینده (فقط نماینده‌ها)<input id="gg-login-user" type="text" autocomplete="username" dir="ltr" style="display:block;width:100%;box-sizing:border-box;margin-top:6px;min-height:44px;border:1px solid var(--line,#D8DFCE);border-radius:10px;padding:9px 12px;font:inherit;background:var(--bg,#F3F5EF);color:var(--ink,#202A27)"></label>' +
+        '<label style="display:block;font-size:13px;font-weight:600">توکن پنل یا رمز نماینده<input id="gg-login-token" type="password" autocomplete="current-password" dir="ltr" style="display:block;width:100%;box-sizing:border-box;margin-top:6px;min-height:44px;border:1px solid var(--line,#D8DFCE);border-radius:10px;padding:9px 12px;font:inherit;background:var(--bg,#F3F5EF);color:var(--ink,#202A27)"></label>' +
         '<div style="display:flex;gap:10px;margin-top:16px"><button id="gg-login-ok" value="ok" style="flex:1;min-height:44px;border:0;border-radius:10px;background:var(--brand-primary,#173F3B);color:var(--brand-signature,#D6E66A);font:inherit;font-weight:700;cursor:pointer">ورود</button>' +
         '<button id="gg-login-cancel" value="cancel" formnovalidate style="min-height:44px;border:1px solid var(--line,#D8DFCE);border-radius:10px;background:var(--surface,#fff);color:var(--ink,#202A27);font:inherit;cursor:pointer;padding:0 16px">لغو</button></div></form>';
       document.body.append(dlg);
     }
     const input = dlg.querySelector("#gg-login-token");
-    input.value = "";
+    const userInput = dlg.querySelector("#gg-login-user");
+    input.value = ""; if (userInput) userInput.value = "";
     const done = (v) => { dlg.close(); resolve(v || null); };
-    dlg.querySelector("#gg-login-ok").onclick = (e) => { e.preventDefault(); done(input.value.trim()); };
+    dlg.querySelector("#gg-login-ok").onclick = (e) => {
+      e.preventDefault();
+      const u = userInput ? userInput.value.trim() : "";
+      done(u ? { username: u, password: input.value } : input.value.trim());
+    };
     dlg.querySelector("#gg-login-cancel").onclick = (e) => { e.preventDefault(); done(null); };
     dlg.oncancel = () => resolve(null);
     if (!dlg.open) dlg.showModal();
@@ -73,7 +79,8 @@
           method: "POST",
           cache: "no-store",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ token: entered }),
+          body: JSON.stringify(
+            typeof entered === "object" ? entered : { token: entered }),
         });
       } catch {
         return null;

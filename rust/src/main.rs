@@ -31,6 +31,7 @@ mod rescue;
 mod bridge;
 mod metrics;
 mod storage;
+mod seller;
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream, ToSocketAddrs};
@@ -918,22 +919,36 @@ fn bearer_token(req: &str) -> Option<String> {
 /// Per-session tokens issued by POST /api/login after the panel token
 /// is presented once. The browser stores only the random session
 /// token (12h expiry), never the long-lived GAK_PANEL_TOKEN.
-static SESSIONS: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
-fn sessions() -> &'static Mutex<HashMap<String, Instant>> {
+static SESSIONS: OnceLock<Mutex<HashMap<String, (Instant, String)>>>
+    = OnceLock::new();
+fn sessions() -> &'static Mutex<HashMap<String, (Instant, String)>> {
     SESSIONS.get_or_init(|| Mutex::new(HashMap::new()))
 }
-fn issue_session() -> String {
+/// `actor_name` is "" for the owner, else the reseller name. The
+/// reseller's permissions/disabled flag are re-read per request.
+fn issue_session(actor_name: &str) -> String {
     let tok = crypto::token_urlsafe(32);
     let mut map = sessions().lock().unwrap();
-    map.retain(|_, exp| *exp > Instant::now());
+    map.retain(|_, (exp, _)| *exp > Instant::now());
     // Bounded session storage: evict earliest-expiring beyond the cap.
     while map.len() >= 64 {
-        if let Some(old) = map.iter().min_by_key(|(_, e)| **e).map(|(k, _)| k.clone()) {
+        if let Some(old) = map.iter().min_by_key(|(_, (e, _))| *e)
+            .map(|(k, _)| k.clone()) {
             map.remove(&old);
         } else { break; }
     }
-    map.insert(tok.clone(), Instant::now() + Duration::from_secs(12 * 3600));
+    map.insert(tok.clone(),
+               (Instant::now() + Duration::from_secs(12 * 3600),
+                actor_name.to_string()));
     tok
+}
+fn session_actor_name(tok: &str) -> Option<String> {
+    let mut map = sessions().lock().unwrap();
+    match map.get(tok) {
+        Some((exp, name)) if *exp > Instant::now() => Some(name.clone()),
+        Some(_) => { map.remove(tok); None }
+        None => None,
+    }
 }
 fn revoke_session(tok: &str) { sessions().lock().unwrap().remove(tok); }
 // Login rate limit: max 10 failed attempts per peer IP per 5 minutes.
@@ -951,20 +966,41 @@ fn login_failed(peer: &str) {
     login_fails().lock().unwrap().entry(peer.to_string()).or_default().push(Instant::now());
 }
 fn login_succeeded(peer: &str) { login_fails().lock().unwrap().remove(peer); }
-fn session_valid(tok: &str) -> bool {
-    let mut map = sessions().lock().unwrap();
-    match map.get(tok) {
-        Some(exp) if *exp > Instant::now() => true,
-        Some(_) => { map.remove(tok); false }
-        None => false,
-    }
-}
+fn session_valid(tok: &str) -> bool { session_actor_name(tok).is_some() }
 fn authorized(req: &str, token: &str) -> bool {
     if token.is_empty() { return true; }
     match bearer_token(req) {
         Some(t) => ct_eq(&t, token) || session_valid(&t),
         None => false,
     }
+}
+/// Resolve the acting identity: owner (panel token, owner session,
+/// or loopback with no token) or a reseller session with fresh
+/// server-side permissions. None = not authenticated as an admin.
+fn actor_of(req: &str, token: &str, root: &Path) -> Option<seller::Actor> {
+    if token.is_empty() { return Some(seller::Actor::owner()); }
+    let t = bearer_token(req)?;
+    if ct_eq(&t, token) { return Some(seller::Actor::owner()); }
+    let name = session_actor_name(&t)?;
+    if name.is_empty() { return Some(seller::Actor::owner()); }
+    seller::actor_for(&users_path(root), &name)
+}
+/// Per-section permission gate for resellers. Owner passes all.
+/// Users/seller endpoints do their own finer-grained checks.
+fn section_allowed(actor: &seller::Actor, path: &str) -> bool {
+    if actor.owner { return true; }
+    let need = if path.starts_with("/api/users") || path.starts_with("/api/seller") {
+        return true; // checked inside, per action
+    } else if path.starts_with("/api/settings") { "settings" }
+    else if path.starts_with("/api/configs") || path == "/api/carrier"
+        || path == "/api/toggles" { "routes" }
+    else if path.starts_with("/api/ads") || path.starts_with("/api/note") { "ads" }
+    else if path.starts_with("/api/vpngate") { "vpngate" }
+    else if path.starts_with("/api/proxy") { "proxy" }
+    else if path.starts_with("/api/bridge") { "bridge" }
+    else if path.starts_with("/api/rescue") { "bridge" }
+    else { return true; }; // health/system/metrics/static: any actor
+    actor.can(need)
 }
 // ---------- real health (panel vs core, honest unknowns) ----------
 static HEALTH_CACHE: Mutex<Option<(Instant, String)>> = Mutex::new(None);
@@ -1469,6 +1505,11 @@ fn user_public(u: &helpers::J) -> helpers::J {
         ("expiry_unix", u.get("expiry_unix").cloned().unwrap_or(helpers::J::Num(0.0))),
         ("disabled", u.get("disabled").cloned().unwrap_or(helpers::J::Bool(false))),
     ]);
+    // Seller fields (present only for seller-managed users).
+    for k in ["owner_id", "group", "limits", "blocked",
+              "daily_used_bytes", "daily_day"] {
+        if let Some(v) = u.get(k) { out.set(k, v.clone()); }
+    }
     // GrandRescue: a rescued user sees honestly that they are on the
     // backup server (and which primary they came from).
     if u.get("rescued").map(|v| v.as_bool()).unwrap_or(false) {
@@ -1559,7 +1600,17 @@ fn sub_host(req: &str) -> String {
         && host.chars().all(|c| c.is_alphanumeric() || "-.[]:".contains(c));
     if ok { host } else { "127.0.0.1".to_string() }
 }
+#[allow(dead_code)] // legacy wrapper, used by tests
 fn users_api(root: &Path, method: &str, path: &str, body: &str) -> Result<String, (u16, String)> {
+    users_api_actor(root, &seller::Actor::owner(), method, path, body)
+}
+fn users_api_actor(root: &Path, actor: &seller::Actor, method: &str,
+                   path: &str, body: &str) -> Result<String, (u16, String)> {
+    // Seller module on (or a reseller actor): scoped path. Module
+    // off + owner: the exact legacy code below, byte for byte.
+    if !actor.owner || seller::enabled(&users_path(root)) {
+        return users_api_seller(root, actor, method, path, body);
+    }
     if storage::mode(&users_path(root)) == storage::Mode::Sqlite {
         return users_api_sqlite(root, method, path, body);
     }
@@ -1678,6 +1729,306 @@ fn users_api(root: &Path, method: &str, path: &str, body: &str) -> Result<String
             Ok(format!("{{\"ok\":true,\"used_bytes\":{used},\"cap_reached\":{capped},\"expired\":{expired}}}"))
         }
         _ => Err((404, "unknown users endpoint".into())),
+    }
+}
+
+
+/// Seller-scoped users API (module on, or reseller actor). Same
+/// response shapes as the legacy API, plus owner_id/group/limits.
+/// Works over both backends: JSON rewrites the file under the
+/// existing locks; SQLite writes single rows (extra_json carries
+/// the seller fields). Scoping/caps/permissions are enforced here,
+/// server-side, on every action.
+fn users_api_seller(root: &Path, actor: &seller::Actor, method: &str,
+                    path: &str, body: &str) -> Result<String, (u16, String)> {
+    let _guard = USERS_LOCK.lock().unwrap();
+    let _file_lock = helpers::lock_file_for(&users_path(root))
+        .map_err(|e| (503u16, e))?;
+    let sqlite = storage::mode(&users_path(root)) == storage::Mode::Sqlite;
+    let conn = if sqlite {
+        Some(storage::Conn::open(&storage::db_path(&users_path(root)))
+            .map_err(|e| (500u16, e))?)
+    } else { None };
+    let mut users: Vec<helpers::J> = match &conn {
+        Some(c) => c.all().map_err(|e| (500u16, e))?,
+        None => load_users_checked(root).map_err(|e| (500u16, e))?,
+    };
+    let store = seller::load_store(&users_path(root));
+    let tz = seller::tz_offset_min(&store);
+    let (path, query) = match path.split_once('?') {
+        Some((p, q)) => (p, q), None => (path, "") };
+    let err = |code: u16, m: &str| (code, m.to_string());
+    let persist_all = |users: &[helpers::J]| -> Result<(), (u16, String)> {
+        if conn.is_none() {
+            store_users(root, users).map_err(|e| (500u16, e))?;
+        }
+        Ok(())
+    };
+    let persist_row = |u: &helpers::J| -> Result<(), (u16, String)> {
+        if let Some(c) = &conn {
+            c.update_user(u).map_err(|e| (500u16, e))?;
+        }
+        Ok(())
+    };
+    if method == "GET" && path == "/api/users" {
+        if !actor.can("users") {
+            return Err(err(403, "missing permission: users"));
+        }
+        let qnum = |k: &str, d: usize| query.split('&').find_map(|kv| {
+            kv.split_once('=').filter(|(a, _)| *a == k)
+                .and_then(|(_, v)| v.parse::<usize>().ok()) }).unwrap_or(d);
+        let visible: Vec<&helpers::J> = users.iter()
+            .filter(|u| seller::visible(actor, u)).collect();
+        let total = visible.len();
+        let offset = qnum("offset", 0).min(total);
+        let limit = qnum("limit", 1000).clamp(1, 10000);
+        let end = (offset + limit).min(total);
+        let page: Vec<_> = visible[offset..end].iter()
+            .map(|u| user_public(u)).collect();
+        return Ok(helpers::obj(vec![
+            ("users", helpers::J::Arr(page)),
+            ("total", helpers::J::Num(total as f64)),
+            ("offset", helpers::J::Num(offset as f64)),
+            ("limit", helpers::J::Num(limit as f64))]).render());
+    }
+    let j = helpers::parse_json(body).map_err(|e| err(400, &e))?;
+    let name = j.get("name").map(|v| v.as_str().trim().to_string())
+        .unwrap_or_default();
+    let num_field = |k: &str| -> Result<Option<f64>, (u16, String)> {
+        match j.get(k) {
+            None => Ok(None),
+            Some(helpers::J::Num(n)) if n.is_finite() && *n >= 0.0 && *n <= 1e6 =>
+                Ok(Some(*n)),
+            _ => Err(err(400, "volume_gb/days must be numbers >= 0")),
+        }
+    };
+    // Resolve group defaults (explicit fields win over defaults).
+    let group_defaults = |j: &helpers::J|
+        -> Result<Option<helpers::J>, (u16, String)> {
+        match j.get("group") {
+            None => Ok(None),
+            Some(g) => {
+                let gname = g.as_str().trim();
+                if gname.is_empty() { return Ok(None); }
+                let rec = seller::group_rec(&store, gname)
+                    .filter(|rec| seller::group_visible(actor, rec))
+                    .ok_or_else(|| err(400, "no such group"))?;
+                Ok(Some(rec.get("defaults").cloned()
+                    .unwrap_or(helpers::obj(vec![]))))
+            }
+        }
+    };
+    match (method, path) {
+        ("POST", "/api/users") => {
+            if !actor.can("users_create") {
+                return Err(err(403, "missing permission: users_create"));
+            }
+            if name.is_empty() || name.chars().count() > 64
+                || name.contains(">>>")
+                || name.chars().any(|c| c.is_control() || "<>\"'`".contains(c)) {
+                return Err(err(400, "name required (max 64 chars)"));
+            }
+            if users.iter().any(|u| u.get("name").map(|v| v.as_str())
+                == Some(name.as_str())) {
+                return Err(err(400, "user already exists"));
+            }
+            let defaults = group_defaults(&j)?;
+            let dnum = |k: &str| defaults.as_ref()
+                .and_then(|d| d.get(k)).map(|v| v.as_f64());
+            let volume_gb = num_field("volume_gb")?
+                .or_else(|| dnum("volume_gb")).unwrap_or(0.0);
+            let days = num_field("days")?
+                .or_else(|| dnum("days")).unwrap_or(0.0);
+            seller::check_caps(&store, actor, &users, volume_gb, true, "")
+                .map_err(|e| err(403, &e))?;
+            let limits = match j.get("limits") {
+                Some(l) => seller::validate_limits(l, tz)
+                    .map_err(|e| err(400, &e))?,
+                None => match defaults.as_ref().and_then(|d| d.get("limits")) {
+                    Some(l) => seller::validate_limits(l, tz)
+                        .map_err(|e| err(400, &e))?,
+                    None => seller::validate_limits(&helpers::obj(vec![]), tz)
+                        .map_err(|e| err(400, &e))?,
+                },
+            };
+            let now = seller::now_s();
+            let token = crypto::token_urlsafe(24);
+            let group_name = j.get("group").map(|v| v.as_str().trim().to_string())
+                .unwrap_or_default();
+            let new_user = helpers::obj(vec![
+                ("name", helpers::J::s(&name)),
+                ("token_sha256",
+                 helpers::J::s(&crypto::sha256_hex(token.as_bytes()))),
+                ("volume_gb", helpers::J::Num(volume_gb)),
+                ("used_bytes", helpers::J::Num(0.0)),
+                ("expiry_unix", helpers::J::Num(if days > 0.0 {
+                    (now + (days * 86400.0) as u64) as f64 } else { 0.0 })),
+                ("disabled", helpers::J::Bool(false)),
+                ("uuid", helpers::J::s(&crypto::uuid4())),
+                ("owner_id", helpers::J::s(&actor.name)),
+                ("group", helpers::J::s(&group_name)),
+                ("limits", limits),
+                ("blocked", helpers::J::Bool(false)),
+            ]);
+            if let Some(c) = &conn {
+                c.insert(&new_user).map_err(|e| (500u16, e))?;
+            }
+            users.push(new_user);
+            persist_all(&users)?;
+            seller::audit(&users_path(root), actor, "user.create", &name,
+                          &format!("volume_gb={volume_gb} days={days} group={group_name}"));
+            Ok(helpers::obj(vec![("ok", helpers::J::Bool(true)),
+                ("name", helpers::J::s(&name)),
+                ("token", helpers::J::s(&token)),
+                ("note", helpers::J::s("token shown once; store it now"))]).render())
+        }
+        ("POST", "/api/users/update") | ("POST", "/api/users/disable")
+        | ("POST", "/api/users/delete") | ("POST", "/api/users/sub-link")
+        | ("POST", "/api/users/usage") => {
+            let perm = if path.ends_with("/delete") { "users_delete" }
+                else if path.ends_with("/sub-link") { "users_sub_link" }
+                else { "users_edit" };
+            if path.ends_with("/usage") && !actor.owner {
+                return Err(err(403, "usage accounting is owner-only"));
+            }
+            if !actor.can(perm) {
+                return Err(err(403, &format!("missing permission: {perm}")));
+            }
+            // Other resellers' users are indistinguishable from absent.
+            let idx = users.iter().position(|u|
+                u.get("name").map(|v| v.as_str()) == Some(name.as_str())
+                && seller::visible(actor, u))
+                .ok_or_else(|| err(404, "no such user"))?;
+            if path.ends_with("/sub-link") {
+                let token = crypto::token_urlsafe(24);
+                users[idx].set("token_sha256",
+                    helpers::J::s(&crypto::sha256_hex(token.as_bytes())));
+                persist_row(&users[idx].clone())?;
+                persist_all(&users)?;
+                seller::audit(&users_path(root), actor,
+                              "user.sub_link", &name, "");
+                return Ok(helpers::obj(vec![("ok", helpers::J::Bool(true)),
+                    ("name", helpers::J::s(&name)),
+                    ("sub_path", helpers::J::s(&format!("/sub/{token}"))),
+                    ("note", helpers::J::s(
+                        "new subscription link; the old link no longer works"))])
+                    .render());
+            }
+            if path.ends_with("/delete") {
+                if let Some(c) = &conn {
+                    c.delete(&name).map_err(|e| (500u16, e))?;
+                }
+                users.remove(idx);
+                persist_all(&users)?;
+                seller::audit(&users_path(root), actor,
+                              "user.delete", &name, "");
+                return Ok("{\"ok\":true,\"deleted\":true}".into());
+            }
+            if path.ends_with("/disable") {
+                let dis = match j.get("disabled") {
+                    None => true,
+                    Some(helpers::J::Bool(b)) => *b,
+                    _ => return Err(err(400, "disabled must be a boolean")),
+                };
+                users[idx].set("disabled", helpers::J::Bool(dis));
+                users[idx].set("engine_cut_pending", helpers::J::Bool(dis));
+                if !dis {
+                    users[idx].set("disabled_reason", helpers::J::s(""));
+                }
+                persist_row(&users[idx].clone())?;
+                persist_all(&users)?;
+                seller::audit(&users_path(root), actor,
+                              if dis { "user.disable" } else { "user.enable" },
+                              &name, "");
+                return Ok(format!("{{\"ok\":true,\"disabled\":{dis}}}"));
+            }
+            if path.ends_with("/usage") {
+                let add = match j.get("add_bytes") {
+                    Some(helpers::J::Num(n)) if n.is_finite() && *n >= 0.0 => *n,
+                    _ => return Err(err(400, "add_bytes must be a number >= 0")),
+                };
+                let used = users[idx].get("used_bytes")
+                    .map(|v| v.as_f64()).unwrap_or(0.0) + add;
+                users[idx].set("used_bytes", helpers::J::Num(used));
+                let cap_gb = users[idx].get("volume_gb")
+                    .map(|v| v.as_f64()).unwrap_or(0.0);
+                let capped = cap_gb > 0.0 && used >= cap_gb * 1073741824.0;
+                if capped {
+                    users[idx].set("disabled", helpers::J::Bool(true));
+                }
+                let expired = user_expired(&users[idx]);
+                persist_row(&users[idx].clone())?;
+                persist_all(&users)?;
+                return Ok(format!(
+                    "{{\"ok\":true,\"used_bytes\":{used},\"cap_reached\":{capped},\"expired\":{expired}}}"));
+            }
+            // update: volume/days/group/limits/blocked
+            let defaults = group_defaults(&j)?;
+            let mut changed: Vec<String> = Vec::new();
+            if let Some(group_name) = j.get("group") {
+                users[idx].set("group",
+                    helpers::J::s(group_name.as_str().trim()));
+                changed.push("group".into());
+                // Applying a group re-applies its limit defaults
+                // unless explicit limits came with the request.
+                if j.get("limits").is_none() {
+                    if let Some(l) = defaults.as_ref()
+                        .and_then(|d| d.get("limits")) {
+                        let limits = seller::validate_limits(l, tz)
+                            .map_err(|e| err(400, &e))?;
+                        users[idx].set("limits", limits);
+                        changed.push("limits(group)".into());
+                    }
+                }
+            }
+            if let Some(volume_gb) = num_field("volume_gb")? {
+                seller::check_caps(&store, actor, &users, volume_gb,
+                                   false, &name)
+                    .map_err(|e| err(403, &e))?;
+                users[idx].set("volume_gb", helpers::J::Num(volume_gb));
+                changed.push(format!("volume_gb={volume_gb}"));
+            }
+            if let Some(days) = num_field("days")? {
+                let now = seller::now_s();
+                users[idx].set("expiry_unix", helpers::J::Num(
+                    if days > 0.0 {
+                        (now + (days * 86400.0) as u64) as f64
+                    } else { 0.0 }));
+                changed.push(format!("days={days}"));
+            }
+            if let Some(l) = j.get("limits") {
+                let limits = seller::validate_limits(l, tz)
+                    .map_err(|e| err(400, &e))?;
+                users[idx].set("limits", limits);
+                changed.push("limits".into());
+            }
+            if let Some(b) = j.get("blocked") {
+                match b {
+                    helpers::J::Bool(v) => {
+                        users[idx].set("blocked", helpers::J::Bool(*v));
+                        if *v {
+                            users[idx].set("engine_cut_pending",
+                                           helpers::J::Bool(true));
+                        }
+                        changed.push(format!("blocked={v}"));
+                    }
+                    _ => return Err(err(400, "blocked must be a boolean")),
+                }
+            }
+            if j.get("reset_usage").map(|v| v.as_bool()).unwrap_or(false) {
+                users[idx].set("used_bytes", helpers::J::Num(0.0));
+                users[idx].set("billed_bytes", helpers::J::Num(0.0));
+                users[idx].set("daily_used_bytes", helpers::J::Num(0.0));
+                changed.push("reset_usage".into());
+            }
+            persist_row(&users[idx].clone())?;
+            persist_all(&users)?;
+            seller::audit(&users_path(root), actor, "user.update", &name,
+                          &changed.join(" "));
+            Ok(helpers::obj(vec![("ok", helpers::J::Bool(true)),
+                ("user", user_public(&users[idx]))]).render())
+        }
+        _ => Err(err(404, "unknown users endpoint")),
     }
 }
 
@@ -2292,15 +2643,40 @@ fn handle(s: &mut TcpStream, root: &Path, cache: &Cache, token: &str, peer: &str
             ("200 OK", "application/json",
              Arc::new(b"{\"ok\":true,\"auth\":\"off (loopback only)\"}".to_vec()), "no-store")
         } else {
-            let presented = helpers::parse_json(body).ok()
+            let parsed = helpers::parse_json(body).ok();
+            let presented = parsed.as_ref()
                 .and_then(|j| j.get("token").map(|v| v.as_str().to_string()))
                 .unwrap_or_default();
-            if ct_eq(&presented, token) {
+            let username = parsed.as_ref()
+                .and_then(|j| j.get("username").map(|v| v.as_str().to_string()))
+                .unwrap_or_default();
+            let password = parsed.as_ref()
+                .and_then(|j| j.get("password").map(|v| v.as_str().to_string()))
+                .unwrap_or_default();
+            if ct_eq(&presented, token) && !presented.is_empty() {
                 login_succeeded(peer);
-                let session = issue_session();
+                let session = issue_session("");
                 ("200 OK", "application/json", Arc::new(format!(
-                    "{{\"ok\":true,\"session_token\":\"{session}\",\"expires_in\":43200}}"
+                    "{{\"ok\":true,\"session_token\":\"{session}\",\"expires_in\":43200,\"actor\":{{\"name\":\"owner\",\"owner\":true}}}}"
                 ).into_bytes()), "no-store")
+            } else if !username.is_empty()
+                && seller::authenticate(&users_path(root), &username, &password)
+                    .is_some() {
+                // Reseller login (seller module must be on). The
+                // session is bound to the reseller; permissions are
+                // re-read server-side on every request.
+                login_succeeded(peer);
+                let actor = seller::actor_for(&users_path(root), &username)
+                    .unwrap_or_else(seller::Actor::owner);
+                let session = issue_session(&username);
+                let out = helpers::obj(vec![
+                    ("ok", helpers::J::Bool(true)),
+                    ("session_token", helpers::J::s(&session)),
+                    ("expires_in", helpers::J::Num(43200.0)),
+                    ("actor", actor.to_json()),
+                ]).render();
+                ("200 OK", "application/json",
+                 Arc::new(out.into_bytes()), "no-store")
             } else {
                 login_failed(peer);
                 ("401 Unauthorized", "application/json",
@@ -2314,7 +2690,42 @@ fn handle(s: &mut TcpStream, root: &Path, cache: &Cache, token: &str, peer: &str
         let tok = path.trim_start_matches("/sub/");
         let wants_html = header(req, "accept")
             .map(|a| a.contains("text/html")).unwrap_or(false);
-        match sub_user(root, tok) {
+        let sub_found = sub_user(root, tok);
+        // Seller gate at subscription delivery: blocked user, daily
+        // cap, outside window, blocked/full device or IP set. This
+        // is where HWID/IP are actually visible to the panel.
+        let sub_gate: Result<(), String> = match &sub_found {
+            Some(u) if seller::enabled(&users_path(root)) => {
+                let limits = seller::limits_of(u);
+                let now = seller::now_s();
+                if u.get("blocked").map(|v| v.as_bool()).unwrap_or(false) {
+                    Err("subscription blocked by your seller".into())
+                } else if seller::daily_cap_reached(u, &limits, now) {
+                    Err("daily volume cap reached; resets tomorrow".into())
+                } else if !seller::in_window(&limits, now) {
+                    Err("outside the allowed time window for this subscription".into())
+                } else if wants_html {
+                    Ok(()) // browser page view is not a device connection
+                } else {
+                    let hwid = header(req, "x-hwid")
+                        .or_else(|| header(req, "hwid"))
+                        .or_else(|| header(req, "x-device-id"))
+                        .unwrap_or("");
+                    let device = header(req, "x-device-model")
+                        .or_else(|| header(req, "x-device-os"))
+                        .unwrap_or("");
+                    seller::record_connection(
+                        &users_path(root), u, peer, hwid, device)
+                }
+            }
+            _ => Ok(()),
+        };
+        match sub_found {
+            Some(_) if sub_gate.is_err() => {
+                let msg = sub_gate.unwrap_err();
+                ("403 Forbidden", "text/plain",
+                 Arc::new(msg.into_bytes()), "no-store")
+            }
             Some(_) if wants_html => {
                 extra_hdr = format!("Location: /subscription.html#token={tok}\r\n");
                 ("302 Found", "text/html", Arc::new(b"redirecting".to_vec()), "no-store")
@@ -2329,14 +2740,21 @@ fn handle(s: &mut TcpStream, root: &Path, cache: &Cache, token: &str, peer: &str
             None => ("403 Forbidden", "text/plain",
                 Arc::new(b"subscription invalid, expired, disabled or out of volume".to_vec()), "no-store"),
         }
-    } else if !matches!(path, "/api/health" | "/" | "/admin" | "/panel.js" | "/session.js" | "/panel.css" | "/panel-v27.css" | "/preview.html" | "/subscription.html" | "/note.js" | "/ads.js" | "/qr.js" | "/sub.css" | "/api/note" | "/api/note/click" | "/api/note/report" | "/api/note/pic" | "/api/ads" | "/api/ads/click" | "/api/ads/report" | "/api/ads/pic" | "/api/rescue/pair" | "/api/rescue/sync" | "/api/rescue/ping" | "/api/rescue/revoke-peer")
-        && !authorized(req, token)
+    } else if !matches!(path, "/api/health" | "/" | "/admin" | "/panel.js" | "/seller.js" | "/session.js" | "/panel.css" | "/panel-v27.css" | "/preview.html" | "/subscription.html" | "/note.js" | "/ads.js" | "/qr.js" | "/sub.css" | "/api/note" | "/api/note/click" | "/api/note/report" | "/api/note/pic" | "/api/ads" | "/api/ads/click" | "/api/ads/report" | "/api/ads/pic" | "/api/rescue/pair" | "/api/rescue/sync" | "/api/rescue/ping" | "/api/rescue/revoke-peer")
+        && actor_of(req, token, root).is_none()
         && !(matches!(path, "/api/configs15" | "/api/me")
              && bearer_token(req).and_then(|t| user_by_token(root, &t)).is_some()) {
-        // Admin token/session = full access. A user token reaches only
-        // its own usage (/api/me) and the public configs15 profile.
+        // Owner token/session = full access; reseller session =
+        // scoped access (below). A user token reaches only its own
+        // usage (/api/me) and the public configs15 profile.
         ("401 Unauthorized", "application/json",
          Arc::new(b"{\"error\":\"unauthorized: send Authorization: Bearer <GAK_PANEL_TOKEN>\"}".to_vec()), "no-store")
+    } else if actor_of(req, token, root)
+        .map(|a| !section_allowed(&a, path)).unwrap_or(false) {
+        // Reseller without this section's permission: server-side
+        // denial, not just hidden UI.
+        ("403 Forbidden", "application/json",
+         Arc::new(b"{\"error\":\"forbidden: your reseller account has no permission for this section\"}".to_vec()), "no-store")
     } else if path == "/api/me" {
         match bearer_token(req).and_then(|t| user_by_token(root, &t)) {
             Some(u) => ("200 OK", "application/json",
@@ -2344,13 +2762,56 @@ fn handle(s: &mut TcpStream, root: &Path, cache: &Cache, token: &str, peer: &str
             None => ("401 Unauthorized", "application/json",
                 Arc::new(b"{\"error\":\"unauthorized\"}".to_vec()), "no-store"),
         }
+    } else if path == "/api/seller" || path.starts_with("/api/seller/") {
+        let actor = actor_of(req, token, root)
+            .unwrap_or_else(seller::Actor::owner);
+        if method == "POST" && !json_content_type(req) {
+            ("415 Unsupported Media Type", "application/json",
+             Arc::new(b"{\"error\":\"send Content-Type: application/json\"}".to_vec()), "no-store")
+        } else {
+            // Full user list for caps/report scoping (seller scale).
+            let users = if storage::mode(&users_path(root)) == storage::Mode::Sqlite {
+                storage::Conn::open(&storage::db_path(&users_path(root)))
+                    .and_then(|c| c.all()).unwrap_or_default()
+            } else {
+                load_users_checked(root).unwrap_or_default()
+            };
+            let target = req.split_whitespace().nth(1).unwrap_or(path);
+            let query = target.split('?').nth(1).unwrap_or("");
+            let payload = if method == "GET" { query } else { body };
+            match seller::api(&users_path(root), &actor, method, path,
+                              payload, &users) {
+                Ok(j) => {
+                    let j = if method == "POST" {
+                        users_regen_response(&j,
+                            &traffic::regen_from_env(&users_path(root)))
+                    } else { j };
+                    ("200 OK", "application/json",
+                     Arc::new(j.into_bytes()), "no-store")
+                }
+                Err((code, e)) => {
+                    let mut m = String::from("{\"error\":\"");
+                    esc_into(&mut m, &e); m.push_str("\"}");
+                    (if code == 404 { "404 Not Found" }
+                     else if code == 403 { "403 Forbidden" }
+                     else if code == 500 { "500 Internal Server Error" }
+                     else if code == 503 { "503 Service Unavailable" }
+                     else { "400 Bad Request" },
+                     "application/json", Arc::new(m.into_bytes()), "no-store")
+                }
+            }
+        }
     } else if path == "/api/users" || path.starts_with("/api/users/") {
         let json_ct = json_content_type(req);
         if method == "POST" && !json_ct {
             ("415 Unsupported Media Type", "application/json",
              Arc::new(b"{\"error\":\"send Content-Type: application/json\"}".to_vec()), "no-store")
         } else {
-            match users_api(root, method, req.split_whitespace().nth(1).unwrap_or(path), body) {
+            let actor = actor_of(req, token, root)
+                .unwrap_or_else(seller::Actor::owner);
+            match users_api_actor(root, &actor, method,
+                                  req.split_whitespace().nth(1).unwrap_or(path),
+                                  body) {
                 Ok(j) => {
                     // Saved != applied: if engine config regeneration
                     // fails, say so in the response instead of a bare
@@ -2364,7 +2825,8 @@ fn handle(s: &mut TcpStream, root: &Path, cache: &Cache, token: &str, peer: &str
                 Err((code, e)) => {
                     let mut m = String::with_capacity(160);
                     m.push_str("{\"error\":\""); esc_into(&mut m, &e); m.push_str("\"}");
-                    (if code == 404 { "404 Not Found" } else if code == 500 {
+                    (if code == 404 { "404 Not Found" } else if code == 403 {
+                        "403 Forbidden" } else if code == 500 {
                         "500 Internal Server Error" } else if code == 503 {
                         "503 Service Unavailable" } else { "400 Bad Request" },
                      "application/json", Arc::new(m.into_bytes()), "no-store")
@@ -2603,6 +3065,7 @@ fn main() {
         "version" | "--version" | "-V" => { println!("grandgetta {VERSION} (rust core)"); 0 }
         "update" => update::run(&args),
         "engine-sync" => traffic::run(&args),
+        "seller" => seller::run(&args),
         "storage" => storage_cli(&args),
         "service" => service::run(&args, serve),
         "carrier" => carrier::run(&args),
@@ -2685,7 +3148,7 @@ fn main() {
         other => match helpers::run(other, &args) {
             Some(code) => code,
             None => {
-                let help = format!("Grandgetta v{VERSION} (Rust core)\ncommands: toggles [--json] | settings | intake | intake-full | smart | probe | free-server | exits | privacy | multilayer | ip-shield | plan | cdn | check | checker | gen | bootstrap [--plan] | agent | apply | backup | configs | configs15 | carrier detect|order|profiles | stealth [--domain D] | ipv4-tunnel [--engine auto|warp|jool|tayga] [--script|--json|--client] | ipv6-tunnel [--engine auto|warp|broker] [--script|--json|--client] | storage status|migrate|rollback|bench [--users-file F] [--sizes 1000,10000] | engine-sync [--users-file F] [--xray-config F] [--singbox-config F] [--xray-bin B] [--api 127.0.0.1:10085] [--port N] [--no-query] | update [check|apply|auto on|off|status] | shared-hosting [--wsgi] | guard cap|rate|padding|sni|fingerprint|kill-switch|leak | fingerprint | serve [--bind IP] [--port N] [--root DIR] | service [--bind IP] [--port N] [--root DIR] (Windows Service) | version");
+                let help = format!("Grandgetta v{VERSION} (Rust core)\ncommands: toggles [--json] | settings | intake | intake-full | smart | probe | free-server | exits | privacy | multilayer | ip-shield | plan | cdn | check | checker | gen | bootstrap [--plan] | agent | apply | backup | configs | configs15 | carrier detect|order|profiles | stealth [--domain D] | ipv4-tunnel [--engine auto|warp|jool|tayga] [--script|--json|--client] | ipv6-tunnel [--engine auto|warp|broker] [--script|--json|--client] | storage status|migrate|rollback|bench [--users-file F] [--sizes 1000,10000] | seller status|enable|disable [--users-file F] | engine-sync [--users-file F] [--xray-config F] [--singbox-config F] [--xray-bin B] [--api 127.0.0.1:10085] [--port N] [--no-query] | update [check|apply|auto on|off|status] | shared-hosting [--wsgi] | guard cap|rate|padding|sni|fingerprint|kill-switch|leak | fingerprint | serve [--bind IP] [--port N] [--root DIR] | service [--bind IP] [--port N] [--root DIR] (Windows Service) | version");
                 if ["help", "--help", "-h"].contains(&other) { println!("{help}"); 0 }
                 else { eprintln!("unknown command: {other}\n{help}"); 2 }
             }
@@ -2828,7 +3291,7 @@ mod tests {
     #[test] fn panel_auth_and_loopback() {
         // Per-session token: issued randomly, authorizes, panel token
         // itself is not the session token.
-        let session = issue_session();
+        let session = issue_session("");
         assert!(session.len() >= 32 && session != "s3cret");
         assert!(authorized(&format!("GET / HTTP/1.1\r\nAuthorization: Bearer {session}\r\n"), "s3cret"));
         assert!(!session_valid("not-a-session"));
@@ -2869,6 +3332,74 @@ mod tests {
         assert!(page.contains("\"users\":[]"), "{page}");
         users_api(&root, "POST", "/api/users/delete", "{\"name\":\"ali\"}").unwrap();
         assert!(users_api(&root, "GET", "/api/users", "").unwrap().contains("\"users\":[]"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test] fn seller_reseller_scoped_users_api() {
+        let dir = std::env::temp_dir()
+            .join(format!("gg-seller-main-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let root = dir.join("ui");
+        std::fs::create_dir_all(&root).unwrap();
+        let users_file = users_path(&root);
+        let owner = seller::Actor::owner();
+        // Owner user exists before the module is switched on.
+        users_api(&root, "POST", "/api/users",
+            "{\"name\":\"boss-user\",\"volume_gb\":10,\"days\":30}").unwrap();
+        seller::api(&users_file, &owner, "POST", "/api/seller/enable",
+            "{\"enabled\":true}", &[]).unwrap();
+        seller::api(&users_file, &owner, "POST", "/api/seller/groups",
+            "{\"name\":\"gold\",\"defaults\":{\"volume_gb\":20,\"days\":30,              \"limits\":{\"max_devices\":2,\"torrent_block\":true}}}", &[])
+            .unwrap();
+        seller::api(&users_file, &owner, "POST", "/api/seller/resellers",
+            "{\"name\":\"shop\",\"password\":\"longenough\",              \"max_users\":1,\"max_volume_gb\":50}", &[]).unwrap();
+        let shop = seller::authenticate(&users_file, "shop", "longenough")
+            .unwrap();
+        // Reseller list: own users only (none yet), boss-user hidden.
+        let list = users_api_actor(&root, &shop, "GET", "/api/users", "")
+            .unwrap();
+        assert!(list.contains("\"total\":0"), "{list}");
+        // Group defaults apply on create.
+        let created = users_api_actor(&root, &shop, "POST", "/api/users",
+            "{\"name\":\"c1\",\"group\":\"gold\"}").unwrap();
+        assert!(created.contains("\"token\""), "{created}");
+        let list = users_api_actor(&root, &shop, "GET", "/api/users", "")
+            .unwrap();
+        assert!(list.contains("\"total\":1") && list.contains("c1")
+            && !list.contains("boss-user"), "{list}");
+        assert!(list.contains("\"volume_gb\":20"), "group volume: {list}");
+        assert!(list.contains("\"max_devices\":2"), "group limits: {list}");
+        assert!(list.contains("\"owner_id\":\"shop\""), "{list}");
+        // Count cap: second user refused.
+        let e = users_api_actor(&root, &shop, "POST", "/api/users",
+            "{\"name\":\"c2\",\"volume_gb\":1,\"days\":1}").unwrap_err();
+        assert_eq!(e.0, 403, "{e:?}");
+        // Volume cap on edit: 20 -> 60 exceeds the 50 GB allocation.
+        let e = users_api_actor(&root, &shop, "POST", "/api/users/update",
+            "{\"name\":\"c1\",\"volume_gb\":60}").unwrap_err();
+        assert_eq!(e.0, 403, "{e:?}");
+        users_api_actor(&root, &shop, "POST", "/api/users/update",
+            "{\"name\":\"c1\",\"volume_gb\":50}").unwrap();
+        // Other people's users: 404 for delete/disable/update/sub-link.
+        for path in ["/api/users/delete", "/api/users/disable",
+                     "/api/users/update", "/api/users/sub-link"] {
+            let e = users_api_actor(&root, &shop, "POST", path,
+                "{\"name\":\"boss-user\"}").unwrap_err();
+            assert_eq!(e.0, 404, "{path}: {e:?}");
+        }
+        // Section gate: shop has no settings/routes permission.
+        assert!(!section_allowed(&shop, "/api/settings"));
+        assert!(!section_allowed(&shop, "/api/configs15"));
+        assert!(section_allowed(&shop, "/api/users"));
+        assert!(section_allowed(&owner, "/api/settings"));
+        // Audit recorded the reseller's actions.
+        let audit = seller::api(&users_file, &owner, "GET",
+            "/api/seller/audit", "", &[]).unwrap();
+        assert!(audit.contains("user.create") && audit.contains("shop"),
+            "{audit}");
+        // Owner still sees everyone.
+        let all = users_api_actor(&root, &owner, "GET", "/api/users", "")
+            .unwrap();
+        assert!(all.contains("\"total\":2"), "{all}");
         let _ = std::fs::remove_dir_all(&dir);
     }
     #[test] fn settings_concurrent_saves() {
@@ -2912,7 +3443,7 @@ mod tests {
         assert!(login_blocked(peer));
         login_succeeded(peer);
         assert!(!login_blocked(peer));
-        let tok = issue_session();
+        let tok = issue_session("");
         assert!(session_valid(&tok));
         revoke_session(&tok);
         assert!(!session_valid(&tok));

@@ -524,6 +524,15 @@ if bash tests/ufw-rollback.sh >/tmp/gak-ufw-rollback.log 2>&1; then
 else
   fail "ufw rollback keeps pre-existing rules"; cat /tmp/gak-ufw-rollback.log
 fi
+# Seller core: resellers/caps/scoping, groups, per-user limits,
+# connection report, audit, engine-config enforcement. Offline
+# fake-Xray fixture, no root/network — mandatory, always runs.
+if bash tests/seller-core.sh >/tmp/gak-seller-core.log 2>&1; then
+  pass "seller core (resellers, groups, limits, audit)"
+  cat /tmp/gak-seller-core.log
+else
+  fail "seller core"; cat /tmp/gak-seller-core.log
+fi
 echo "----"
 if [ "$FAIL" -ne 0 ]; then
   echo "$FAIL TEST GROUP(S) FAILED"

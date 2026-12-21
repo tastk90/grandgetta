@@ -245,6 +245,19 @@ impl Conn {
         Ok(out)
     }
     pub fn all(&self) -> Result<Vec<J>, String> { self.page(0, usize::MAX / 2) }
+    /// Replace one user row (all columns + extra_json). Used by the
+    /// seller module for scoped edits in SQLite mode.
+    pub fn update_user(&self, u: &J) -> Result<bool, String> {
+        let st = self.prepare(
+            "UPDATE users SET token_sha256=?2, volume_gb=?3, used_bytes=?4, \
+             up_bytes=?5, down_bytes=?6, expiry_unix=?7, disabled=?8, \
+             uuid=?9, engine_cut_pending=?10, extra_json=?11 WHERE name=?1")?;
+        self.bind_user(st, u);
+        let rc = unsafe { (self.api.step)(st) };
+        unsafe { (self.api.finalize)(st); }
+        if rc == DONE { Ok(self.changes() > 0) }
+        else { Err(format!("sqlite update: {}", self.err())) }
+    }
     pub fn delete(&self, name: &str) -> Result<bool, String> {
         let st = self.prepare("DELETE FROM users WHERE name=?1")?;
         self.bind_text(st, 1, name);
