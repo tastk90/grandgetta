@@ -9,7 +9,8 @@
 | Shadowsocks 2022 | TCP/UDP | Optional | Simple, fast |
 | Hysteria2 | UDP | Yes | Fast on lossy links; impossible on NAT without UDP |
 | WireGuard | UDP | Yes | Native VPN; impossible on NAT without UDP |
-| TUIC v5 | UDP | Yes | Client export |
+| TUIC v5 | UDP | Yes | Server inbound + client export (see protocol-parity.md) |
+| VMess / ShadowTLS / AnyTLS / NaiveProxy / MASQUE / AmneziaWG / TUN / Mixed / Tunnel | varies | varies | Full 18-protocol table, creation, counting honesty: protocol-parity.md |
 | MTProto | TCP | No | Telegram proxy only |
 | SOCKS5 / HTTP | TCP | No | Per-app proxy |
 | Stealth (WireGuard over WSS) | TCP 443 | No (client side) | Optional, off by default: WireGuard UDP wrapped in WebSocket+TLS (WStunnel), Windscribe-style, for networks blocking UDP/WireGuard. Needs a domain + TLS cert; slower than native WireGuard (TCP head-of-line blocking). `grandgetta stealth --domain vpn.example.com` prints server/client commands; `GAK_PROTO_STEALTH=1` enables the toggle and implies the WireGuard inbound. wstunnel binary is external, not bundled. |

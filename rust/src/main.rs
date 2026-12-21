@@ -2,12 +2,12 @@
 //! shell agent logic.
 //!
 //! Optimized: static toggle registry (zero allocation to build it),
-//! `&'static str` choices, env read only for the 43 known keys,
+//! `&'static str` choices, env read only for the 52 known keys,
 //! allocation-free parsing, pre-sized JSON buffers, a fixed 4-thread
 //! panel server with a small static-file cache.
 //!
 //! Commands:
-//!   grandgetta toggles [--json]     resolve all 43 toggles from env
+//!   grandgetta toggles [--json]     resolve all 52 toggles from env
 //!   grandgetta intake --budget 0 --users 5 --goal personal [--root] [--domain]
 //!   grandgetta plan [--privacy] [--ultra tor|two-server|auto]
 //!   grandgetta cdn --uuid U --host H   CDN configs (origin IP absent)
@@ -31,6 +31,7 @@ mod rescue;
 mod bridge;
 mod metrics;
 mod storage;
+mod protocols;
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream, ToSocketAddrs};
@@ -79,7 +80,7 @@ const fn c(name: &'static str, env: &'static str, def: &'static str, choices: &'
     Spec { name, env, def: Some(Val::Choice(def)), choices: Some(choices) }
 }
 /// Static registry: built at compile time, zero runtime allocation.
-static REGISTRY: [Spec; 43] = [
+static REGISTRY: [Spec; 52] = [
     b("privacy", "GAK_PRIVACY", Some(false)),
     b("block_http", "GAK_BLOCK_HTTP", None),
     b("dns_encrypted_only", "GAK_DNS_ENCRYPTED_ONLY", None),
@@ -113,7 +114,7 @@ static REGISTRY: [Spec; 43] = [
     b("proto_ss2022", "GAK_PROTO_SS2022", Some(true)),
     b("proto_hysteria2", "GAK_PROTO_HYSTERIA2", Some(true)),
     b("proto_wireguard", "GAK_PROTO_WIREGUARD", Some(true)),
-    b("proto_tuic", "GAK_PROTO_TUIC", Some(true)),
+    b("proto_tuic", "GAK_PROTO_TUIC", Some(false)), // server inbound is new (Slice E): default off
     b("proto_mtproto", "GAK_PROTO_MTPROTO", Some(true)),
     b("proto_socks", "GAK_PROTO_SOCKS", Some(true)),
     b("proto_http_proxy", "GAK_PROTO_HTTP_PROXY", Some(true)),
@@ -123,6 +124,17 @@ static REGISTRY: [Spec; 43] = [
     b("proto_stealth", "GAK_PROTO_STEALTH", Some(false)), // WireGuard over WSS/443, opt-in
     b("ipv4_tunnel", "GAK_IPV4_TUNNEL", Some(false)), // IPv4 egress for IPv6-only nodes (auto=warp), opt-in
     b("ipv6_tunnel", "GAK_IPV6_TUNNEL", Some(false)), // IPv6 egress for IPv4-only nodes (auto=warp, broker=6in4), opt-in
+    // Slice E protocol parity: new/heavy inbounds default OFF, zero
+    // cost when off (nothing generated, no engine config entry).
+    b("proto_vmess", "GAK_PROTO_VMESS", Some(false)),
+    b("proto_shadowtls", "GAK_PROTO_SHADOWTLS", Some(false)),
+    b("proto_anytls", "GAK_PROTO_ANYTLS", Some(false)),
+    b("proto_naive", "GAK_PROTO_NAIVE", Some(false)),
+    b("proto_masque", "GAK_PROTO_MASQUE", Some(false)),
+    b("proto_amneziawg", "GAK_PROTO_AMNEZIAWG", Some(false)),
+    b("proto_tun", "GAK_PROTO_TUN", Some(false)),
+    b("proto_mixed", "GAK_PROTO_MIXED", Some(false)),
+    b("proto_tunnel", "GAK_PROTO_TUNNEL", Some(false)),
 ];
 fn parse(spec: &Spec, raw: &str) -> Result<Val, String> {
     let raw = raw.trim();
@@ -138,7 +150,7 @@ fn parse(spec: &Spec, raw: &str) -> Result<Val, String> {
         Err(format!("{}: not a boolean: {raw:?}", spec.name))
     }
 }
-/// `env` is a lookup so production reads only the 43 known keys
+/// `env` is a lookup so production reads only the 52 known keys
 /// instead of collecting the whole process environment.
 fn resolve(env: &dyn Fn(&str) -> Option<String>, overrides: &HashMap<String, String>)
     -> Result<Vec<(&'static str, Val)>, String> {
@@ -206,7 +218,7 @@ fn toggles_json(t: &[(&'static str, Val)]) -> String {
     s
 }
 
-// ---------- settings (complete: 43 toggles + every non-toggle field) ----------
+// ---------- settings (complete: 52 toggles + every non-toggle field) ----------
 // The UI settings page must cover ALL configuration, not only toggles.
 // Non-secret fields only: secrets (panel token, proxy password, WG key,
 // signing key, backup passphrase) are NEVER accepted or returned here.
@@ -1540,7 +1552,7 @@ fn sub_user(root: &Path, tok: &str) -> Option<helpers::J> {
     }
     Some(u)
 }
-fn sub_raw_body(u: &helpers::J, host: &str) -> String {
+fn sub_raw_body(root: &Path, u: &helpers::J, host: &str) -> String {
     let port: u16 = std::env::var("GAK_ENGINE_PORT").ok()
         .and_then(|v| v.parse().ok()).unwrap_or(10443);
     let uuid = u.get("uuid").map(|v| v.as_str()).unwrap_or("");
@@ -1548,7 +1560,11 @@ fn sub_raw_body(u: &helpers::J, host: &str) -> String {
     let remark: String = format!("Grandgetta-{name}").chars()
         .map(|c| if c.is_alphanumeric() || "-_.".contains(c) { c } else { '-' }).collect();
     let link = format!("vless://{uuid}@{host}:{port}?encryption=none&security=none&type=tcp#{remark}");
-    crypto::b64(format!("{link}\n").as_bytes())
+    // Slice E: enabled-protocol share links from the last
+    // `protocols gen` export ride in the same subscription.
+    let mut all = vec![link];
+    all.extend(protocols::sub_links(root, name));
+    crypto::b64(format!("{}\n", all.join("\n")).as_bytes())
 }
 fn sub_host(req: &str) -> String {
     let raw = header(req, "host").unwrap_or("").trim();
@@ -2324,7 +2340,7 @@ fn handle(s: &mut TcpStream, root: &Path, cache: &Cache, token: &str, peer: &str
                 let used = u.get("used_bytes").map(|v| v.as_f64()).unwrap_or(0.0) as u64;
                 let exp = u.get("expiry_unix").map(|v| v.as_f64()).unwrap_or(0.0) as u64;
                 extra_hdr = format!("Subscription-Userinfo: upload=0; download={used}; total={total}; expire={exp}\r\nProfile-Title: Grandgetta\r\nProfile-Update-Interval: 12\r\n");
-                ("200 OK", "text/plain", Arc::new(sub_raw_body(&u, &sub_host(req)).into_bytes()), "no-store")
+                ("200 OK", "text/plain", Arc::new(sub_raw_body(root, &u, &sub_host(req)).into_bytes()), "no-store")
             }
             None => ("403 Forbidden", "text/plain",
                 Arc::new(b"subscription invalid, expired, disabled or out of volume".to_vec()), "no-store"),
@@ -2479,6 +2495,63 @@ fn handle(s: &mut TcpStream, root: &Path, cache: &Cache, token: &str, peer: &str
                 }
             }
         }
+    } else if path == "/api/protocols" || path == "/api/protocols/gen" {
+        // Slice E protocol parity: registry + inbound generation.
+        // Admin-only (not in the public allowlist above); credentials
+        // are never returned, only the masked summary.
+        let toggle_on = |name: &str| resolve_env().ok()
+            .and_then(|t| get(&t, name).cloned()) == Some(Val::Bool(true));
+        let enabled: Vec<String> = [
+            ("vless", "proto_reality"), ("vmess", "proto_vmess"),
+            ("trojan", "proto_trojan"), ("shadowsocks", "proto_ss2022"),
+            ("shadowtls", "proto_shadowtls"), ("anytls", "proto_anytls"),
+            ("naive", "proto_naive"), ("hysteria2", "proto_hysteria2"),
+            ("tuic", "proto_tuic"), ("masque", "proto_masque"),
+            ("wireguard", "proto_wireguard"), ("amneziawg", "proto_amneziawg"),
+            ("tun", "proto_tun"), ("http", "proto_http_proxy"),
+            ("mixed", "proto_mixed"), ("socks", "proto_socks"),
+            ("tunnel", "proto_tunnel"), ("mtproto", "proto_mtproto"),
+        ].iter().filter(|(_, t)| toggle_on(t)).map(|(id, _)| id.to_string()).collect();
+        if method == "POST" && path == "/api/protocols/gen" {
+            if !json_content_type(req) {
+                ("415 Unsupported Media Type", "application/json",
+                 Arc::new(b"{\"error\":\"send Content-Type: application/json\"}".to_vec()), "no-store")
+            } else {
+                let body_j = helpers::parse_json(body).unwrap_or(helpers::J::Null);
+                let f = |k: &str| body_j.get(k).map(|v| v.as_str().to_string()).unwrap_or_default();
+                let enable: Vec<String> = f("enable").split(',')
+                    .map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect();
+                let host = { let h = f("host"); if h.is_empty() { sub_host(req) } else { h } };
+                let opts = protocols::GenOpts {
+                    host, domain: f("domain"), cert: f("cert"), key: f("key"),
+                    listen: "0.0.0.0".into(),
+                    port_base: f("port_base").parse().unwrap_or(31000),
+                    enable, root: protocols::is_root(),
+                    tunnel_target: f("tunnel_target"),
+                    mtproto_domain: { let d = f("mtproto_domain");
+                        if d.is_empty() { "www.microsoft.com".into() } else { d } },
+                    reality_dest: { let d = f("reality_dest");
+                        if d.is_empty() { "www.microsoft.com:443".into() } else { d } },
+                    now: std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_secs()).unwrap_or(0),
+                };
+                match load_users_checked(root)
+                    .and_then(|users| protocols::generate(&users, &root.join("protocols"), &opts)) {
+                    Ok(summary) => ("200 OK", "application/json",
+                        Arc::new(summary.render().into_bytes()), "no-store"),
+                    Err(e) => {
+                        let mut m = String::with_capacity(256);
+                        m.push_str("{\"error\":\""); esc_into(&mut m, &e); m.push_str("\"}");
+                        ("400 Bad Request", "application/json", Arc::new(m.into_bytes()), "no-store")
+                    }
+                }
+            }
+        } else {
+            ("200 OK", "application/json",
+             Arc::new(protocols::registry_json(protocols::is_root(), &enabled)
+                 .render().into_bytes()), "no-store")
+        }
     } else if method != "GET" && !head_only {
         ("405 Method Not Allowed", "text/plain", Arc::new(b"method not allowed".to_vec()), "no-store")
     } else if path == "/api/settings" {
@@ -2603,6 +2676,7 @@ fn main() {
         "version" | "--version" | "-V" => { println!("grandgetta {VERSION} (rust core)"); 0 }
         "update" => update::run(&args),
         "engine-sync" => traffic::run(&args),
+        "protocols" => protocols::run(&args[1..]),
         "storage" => storage_cli(&args),
         "service" => service::run(&args, serve),
         "carrier" => carrier::run(&args),
@@ -2685,7 +2759,7 @@ fn main() {
         other => match helpers::run(other, &args) {
             Some(code) => code,
             None => {
-                let help = format!("Grandgetta v{VERSION} (Rust core)\ncommands: toggles [--json] | settings | intake | intake-full | smart | probe | free-server | exits | privacy | multilayer | ip-shield | plan | cdn | check | checker | gen | bootstrap [--plan] | agent | apply | backup | configs | configs15 | carrier detect|order|profiles | stealth [--domain D] | ipv4-tunnel [--engine auto|warp|jool|tayga] [--script|--json|--client] | ipv6-tunnel [--engine auto|warp|broker] [--script|--json|--client] | storage status|migrate|rollback|bench [--users-file F] [--sizes 1000,10000] | engine-sync [--users-file F] [--xray-config F] [--singbox-config F] [--xray-bin B] [--api 127.0.0.1:10085] [--port N] [--no-query] | update [check|apply|auto on|off|status] | shared-hosting [--wsgi] | guard cap|rate|padding|sni|fingerprint|kill-switch|leak | fingerprint | serve [--bind IP] [--port N] [--root DIR] | service [--bind IP] [--port N] [--root DIR] (Windows Service) | version");
+                let help = format!("Grandgetta v{VERSION} (Rust core)\ncommands: toggles [--json] | settings | intake | intake-full | smart | probe | free-server | exits | privacy | multilayer | ip-shield | plan | cdn | check | checker | gen | bootstrap [--plan] | agent | apply | backup | configs | configs15 | carrier detect|order|profiles | stealth [--domain D] | ipv4-tunnel [--engine auto|warp|jool|tayga] [--script|--json|--client] | ipv6-tunnel [--engine auto|warp|broker] [--script|--json|--client] | storage status|migrate|rollback|bench [--users-file F] [--sizes 1000,10000] | protocols [--json]|protocols gen --enable a,b | engine-sync [--users-file F] [--xray-config F] [--singbox-config F] [--xray-bin B] [--api 127.0.0.1:10085] [--port N] [--no-query] | update [check|apply|auto on|off|status] | shared-hosting [--wsgi] | guard cap|rate|padding|sni|fingerprint|kill-switch|leak | fingerprint | serve [--bind IP] [--port N] [--root DIR] | service [--bind IP] [--port N] [--root DIR] (Windows Service) | version");
                 if ["help", "--help", "-h"].contains(&other) { println!("{help}"); 0 }
                 else { eprintln!("unknown command: {other}\n{help}"); 2 }
             }
@@ -2701,7 +2775,7 @@ mod tests {
         let map: HashMap<String, String> = pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
         move |k: &str| map.get(k).cloned()
     }
-    #[test] fn registry_has_43() { assert_eq!(REGISTRY.len(), 43); }
+    #[test] fn registry_has_52() { assert_eq!(REGISTRY.len(), 52); }
     #[test] fn auto_backup_schedule_due_logic() {
         assert!(auto_backup_due(None, 1_000, 24));
         assert!(!auto_backup_due(Some(1_000), 1_000 + 23 * 3600, 24));
