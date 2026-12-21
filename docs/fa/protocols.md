@@ -9,7 +9,8 @@
 | Shadowsocks 2022 | TCP/UDP | اختیاری | ساده و سریع |
 | Hysteria2 | UDP | بله | روی NAT بدون UDP کار نمی‌کند |
 | WireGuard | UDP | بله | روی NAT بدون UDP کار نمی‌کند |
-| TUIC v5 | UDP | بله | خروجی کلاینت |
+| TUIC v5 | UDP | بله | ورودی سرور + خروجی کلاینت (ببین protocol-parity.md) |
+| VMess / ShadowTLS / AnyTLS / NaiveProxy / MASQUE / AmneziaWG / TUN / Mixed / Tunnel | متفاوت | متفاوت | جدول کامل ۱۸ پروتکل، ساخت و شمارش شفاف: protocol-parity.md |
 | MTProto | TCP | نه | فقط پروکسی تلگرام |
 | SOCKS5 / HTTP | TCP | نه | پروکسی برای هر اپ |
 | Stealth (وایرگارد روی WSS) | TCP 443 | نه (سمت کلاینت) | اختیاری و پیش‌فرض خاموش: UDP وایرگارد داخل WebSocket+TLS (WStunnel) مثل Stealth ویندسکرایپ، برای شبکه‌هایی که UDP/وایرگارد را می‌بندند. دامنه و گواهی TLS لازم دارد و از وایرگارد خام کندتر است. دستور: `grandgetta stealth --domain vpn.example.com`؛ فعال‌سازی با `GAK_PROTO_STEALTH=1` (اینباند وایرگارد هم خودکار ساخته می‌شود). باینری wstunnel خارجی است و داخل هسته نیست. |

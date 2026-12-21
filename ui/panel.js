@@ -69,6 +69,7 @@ const PAGE_META = {
   routes:   ["مسیرها", "۱۵ کانفیگ اشتراک"],
   vpngate:  ["آی‌پی خانگی", "خروجی مسکونی VPNGate"],
   proxy:    ["پروکسی", "MTProto و SOCKS"],
+  protocols:["پروتکل‌ها", "۱۸ پروتکل ورودی"],
   ads:      ["تبلیغات", "درآمد صفحهٔ اشتراک"],
   rescue:   ["نجات اشتراک", "سرور پشتیبان با رضایت دوطرفه"],
   settings: ["تنظیمات", "ماژول‌ها و مشخصات سرور"],
@@ -443,7 +444,7 @@ const SETTING_DEFS = [
   ["traffic_counting", "شمارش ترافیک", "قطع خودکار اشتراک هنگام تمام‌شدن سقف حجم"],
   ["auto_update", "آپدیت خودکار روزانه", "هر روز نسخهٔ تازه بررسی و نصب شود (پیش‌فرض روشن)"],
 ];
-const SETTING_FA = {privacy:"حریم خصوصی",block_http:"بستن HTTP",dns_encrypted_only:"فقط DNS رمزنگاری‌شده",no_log:"بدون لاگ",ultra:"حالت Ultra",ultra_fail_closed:"Ultra بسته هنگام خطا",ultra_healthcheck:"بررسی سلامت Ultra",core:"هستهٔ موتور",smart:"انتخاب هوشمند",padding:"پدینگ ترافیک",sni_rotation:"چرخش SNI",fingerprint_random:"اثر انگشت تصادفی",leak_test:"تست نشت",integrity_hash:"هش یکپارچگی",kill_switch:"Kill Switch",per_user_cap:"سقف هر کاربر",rate_limit:"محدودیت نرخ",encrypted_backup:"بکاپ رمزنگاری‌شده",auto_backup:"بکاپ خودکار",auto_update:"آپدیت خودکار روزانه",update_rollback:"بازگشت آپدیت",cdn_fronting:"فرانت CDN",clean_ip_scan:"اسکن آی‌پی تمیز",fragment:"فرگمنت",backup_failover:"خروجی پشتیبان",ip_rotation:"چرخش آی‌پی",proto_reality:"پروتکل Reality",proto_xhttp:"پروتکل XHTTP",proto_grpc:"پروتکل gRPC",proto_trojan:"پروتکل Trojan",proto_ss2022:"پروتکل Shadowsocks 2022",proto_hysteria2:"پروتکل Hysteria2",proto_wireguard:"پروتکل WireGuard",proto_tuic:"پروتکل TUIC",proto_mtproto:"پروتکل MTProto",proto_socks:"پروتکل SOCKS",proto_http_proxy:"پروکسی HTTP",proto_cdn:"پروتکل CDN",proto_warp:"خروجی WARP",proto_tor_exit:"خروجی Tor",proto_stealth:"پروتکل Stealth",ipv4_tunnel:"تونل IPv4",ipv6_tunnel:"تونل IPv6"};
+const SETTING_FA = {privacy:"حریم خصوصی",block_http:"بستن HTTP",dns_encrypted_only:"فقط DNS رمزنگاری‌شده",no_log:"بدون لاگ",ultra:"حالت Ultra",ultra_fail_closed:"Ultra بسته هنگام خطا",ultra_healthcheck:"بررسی سلامت Ultra",core:"هستهٔ موتور",smart:"انتخاب هوشمند",padding:"پدینگ ترافیک",sni_rotation:"چرخش SNI",fingerprint_random:"اثر انگشت تصادفی",leak_test:"تست نشت",integrity_hash:"هش یکپارچگی",kill_switch:"Kill Switch",per_user_cap:"سقف هر کاربر",rate_limit:"محدودیت نرخ",encrypted_backup:"بکاپ رمزنگاری‌شده",auto_backup:"بکاپ خودکار",auto_update:"آپدیت خودکار روزانه",update_rollback:"بازگشت آپدیت",cdn_fronting:"فرانت CDN",clean_ip_scan:"اسکن آی‌پی تمیز",fragment:"فرگمنت",backup_failover:"خروجی پشتیبان",ip_rotation:"چرخش آی‌پی",proto_reality:"پروتکل Reality",proto_xhttp:"پروتکل XHTTP",proto_grpc:"پروتکل gRPC",proto_trojan:"پروتکل Trojan",proto_ss2022:"پروتکل Shadowsocks 2022",proto_hysteria2:"پروتکل Hysteria2",proto_wireguard:"پروتکل WireGuard",proto_tuic:"پروتکل TUIC",proto_mtproto:"پروتکل MTProto",proto_socks:"پروتکل SOCKS",proto_http_proxy:"پروکسی HTTP",proto_cdn:"پروتکل CDN",proto_warp:"خروجی WARP",proto_tor_exit:"خروجی Tor",proto_stealth:"پروتکل Stealth",ipv4_tunnel:"تونل IPv4",ipv6_tunnel:"تونل IPv6",proto_vmess:"پروتکل VMess",proto_shadowtls:"پروتکل ShadowTLS",proto_anytls:"پروتکل AnyTLS",proto_naive:"پروتکل NaiveProxy",proto_masque:"پروتکل MASQUE",proto_amneziawg:"پروتکل AmneziaWG",proto_tun:"پروتکل TUN",proto_mixed:"پروتکل Mixed",proto_tunnel:"تونل مستقیم (Tunnel)"};
 let draftSettings = {};
 function renderSettings() {
   const s = state.settings || {};
@@ -1050,3 +1051,105 @@ function rescueSection() {
   poll();
 }
 rescueSection();
+
+/* ===== protocols (Slice E): 18-protocol inbound creation =====
+   Separate section/functions so parallel panel slices merge cleanly.
+   Data is live from /api/protocols; creation posts /api/protocols/gen.
+   Credentials are never shown here — only the masked summary. */
+const PROTO_GROUP_FA = {
+  "proxy": "پروکسی", "tls-camouflage": "استتار TLS", "udp-quic": "UDP / QUIC",
+  "vpn": "VPN", "utility": "ابزاری",
+};
+async function protocolsSection() {
+  const slot = document.getElementById("protocols-slot");
+  if (!slot || slot.dataset.done) return;
+  slot.dataset.done = "1";
+  let data;
+  try { data = await api("/api/protocols"); }
+  catch (err) {
+    slot.innerHTML = '<div class="card"><div class="empty">' +
+      esc(err.message || "دریافت پروتکل‌ها ناموفق بود.") + "</div></div>";
+    return;
+  }
+  const protos = asList(data, "protocols");
+  const groups = [...new Set(protos.map((p) => p.group))];
+  const rows = groups.map((g) =>
+    '<h3 style="margin:18px 0 4px">' + esc(PROTO_GROUP_FA[g] || g) + "</h3>" +
+    protos.filter((p) => p.group === g).map((p) => {
+      const needs = [p.needs_udp ? "UDP" : "", p.needs_cert ? "گواهی TLS" : "",
+        p.needs_root ? "روت" : ""].filter(Boolean).join(" · ");
+      const dis = p.available === false;
+      return '<div class="switch-row"><div class="switch-text"><b>' + esc(p.name) +
+        '</b><span>' + esc(p.note_fa || "") + "</span>" +
+        '<span class="chip">' + esc(p.engine) + "</span> " +
+        '<span class="chip">' + esc(p.transport) + "</span> " +
+        (needs ? '<span class="chip">' + esc(needs) + "</span> " : "") +
+        '<span class="chip">' + esc(p.exports) + "</span>" +
+        (dis ? '<span style="display:block;color:var(--danger,#b3261e)">' +
+          "بدون روت روی این سرور غیرفعال است؛ الکی روشن نمی‌شود.</span>" : "") +
+        '<span style="display:block">' + esc(p.counting_fa || p.counting) + "</span></div>" +
+        '<button class="switch" role="switch" aria-checked="' + (!!p.enabled && !dis) +
+        '" data-proto="' + esc(p.id) + '" aria-label="' + esc(p.name) + '"' +
+        (dis ? " disabled" : "") + "></button></div>";
+    }).join("")).join("");
+  slot.innerHTML =
+    '<div class="card"><h3>ساخت ورودی‌ها</h3>' +
+    '<p class="card-sub">دامنه و مسیر گواهی برای پروتکل‌های TLS لازم است. ' +
+    "کاربر تمام‌شده (سقف حجم/انقضا/غیرفعال) در کانفیگ موتور نمی‌آید. " +
+    "خروجی هر کاربر (لینک، sing-box، Clash، فایل .conf) در پوشهٔ protocols/users ساخته می‌شود و لینک‌ها به اشتراکش اضافه می‌شوند.</p>" +
+    '<div class="form-grid">' +
+    '<div class="field"><label for="proto-host">آدرس سرور (IP یا دامنه)</label>' +
+    '<input id="proto-host" type="text" placeholder="vpn.example.com" dir="ltr"></div>' +
+    '<div class="field"><label for="proto-domain">دامنهٔ TLS</label>' +
+    '<input id="proto-domain" type="text" placeholder="vpn.example.com" dir="ltr"></div>' +
+    '<div class="field"><label for="proto-cert">مسیر گواهی</label>' +
+    '<input id="proto-cert" type="text" placeholder="/etc/letsencrypt/live/…/fullchain.pem" dir="ltr"></div>' +
+    '<div class="field"><label for="proto-key">مسیر کلید گواهی</label>' +
+    '<input id="proto-key" type="text" placeholder="/etc/letsencrypt/live/…/privkey.pem" dir="ltr"></div>' +
+    '<div class="field"><label for="proto-port-base">پورت پایه</label>' +
+    '<input id="proto-port-base" type="number" value="31000" dir="ltr"></div>' +
+    '<div class="field"><label for="proto-tunnel-target">مقصد Tunnel (host:port)</label>' +
+    '<input id="proto-tunnel-target" type="text" placeholder="127.0.0.1:8080" dir="ltr"></div>' +
+    "</div>" + rows +
+    '<div style="margin-top:18px;display:flex;gap:10px;flex-wrap:wrap">' +
+    '<button class="btn btn-primary" id="proto-gen">ساختن ورودی‌های روشن</button></div>' +
+    '<div id="proto-result" style="margin-top:12px"></div></div>';
+  slot.addEventListener("click", async (e) => {
+    const sw = e.target.closest("[data-proto]");
+    if (sw && !sw.disabled) {
+      sw.setAttribute("aria-checked",
+        String(sw.getAttribute("aria-checked") !== "true"));
+      return;
+    }
+    if (e.target.id !== "proto-gen") return;
+    const enable = $$("[data-proto]", slot)
+      .filter((b) => b.getAttribute("aria-checked") === "true")
+      .map((b) => b.dataset.proto);
+    const result = $("#proto-result", slot);
+    if (!enable.length) { toast("هیچ پروتکلی روشن نیست.", true); return; }
+    try {
+      const summary = await api("/api/protocols/gen", { method: "POST", body: {
+        enable: enable.join(","),
+        host: $("#proto-host", slot).value.trim(),
+        domain: $("#proto-domain", slot).value.trim(),
+        cert: $("#proto-cert", slot).value.trim(),
+        key: $("#proto-key", slot).value.trim(),
+        port_base: $("#proto-port-base", slot).value.trim(),
+        tunnel_target: $("#proto-tunnel-target", slot).value.trim(),
+      } });
+      const lines = asList(summary, "enabled").map((p) =>
+        esc(p.name) + (p.port ? " · پورت " + faNum(p.port) : "") +
+        " · " + esc(p.engine)).join("<br>");
+      const warns = asList(summary, "warnings_fa").length
+        ? asList(summary, "warnings_fa").map((w) => esc(w)).join("<br>")
+        : asList(summary, "warnings").map((w) => esc(w)).join("<br>");
+      result.innerHTML = '<div class="empty" style="text-align:start">' + lines +
+        (warns ? "<br><b>هشدار:</b><br>" + warns : "") + "</div>";
+      toast("ورودی‌ها ساخته شدند؛ موتور را با کانفیگ تازه ری‌استارت کن.");
+    } catch (err) {
+      result.innerHTML = '<div class="empty">' +
+        esc(err.message || "ساختن ورودی ناموفق بود.") + "</div>";
+    }
+  });
+}
+protocolsSection();

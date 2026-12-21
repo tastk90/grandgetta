@@ -206,7 +206,7 @@ if [ -n "$BIN" ]; then
     curl -sf http://127.0.0.1:$PPORT/api/configs15 | grep -q '"count":15' || API_OK=0
     curl -sf http://127.0.0.1:$PPORT/api/configs | grep -q 'configs-unlimited' || API_OK=0
     [ "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:$PPORT/)" = "405" ] || API_OK=0
-    # Complete settings: GET = 43 toggles + 42 fields; POST saves+merges to
+    # Complete settings: GET = 52 toggles + 46 fields; POST saves+merges to
     # settings.env (600); secrets/bad values rejected; reset clears.
     curl -sf http://127.0.0.1:$PPORT/api/settings | grep -q '"tor_country"' || API_OK=0
     curl -sf http://127.0.0.1:$PPORT/api/settings | grep -q '"auto_backup"' || API_OK=0

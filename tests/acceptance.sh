@@ -686,6 +686,7 @@ run_group "browser-auth" "${GG_BROWSER_GROUP_TIMEOUT:-180}" tests/browser-auth.s
 run_group "traffic-dns" "${GG_TRAFFIC_GROUP_TIMEOUT:-180}" tests/traffic-dns.sh
 run_group "engine-traffic" "${GG_ENGINE_GROUP_TIMEOUT:-600}" tests/engine-traffic.sh
 run_group "singbox-compat" "${GG_SINGBOX_GROUP_TIMEOUT:-300}" tests/singbox-compat.sh
+run_group "protocol-parity" "${GG_PROTOCOL_GROUP_TIMEOUT:-600}" tests/protocol-parity.sh
 
 echo "----"
 echo "acceptance: $PASS_N pass, $FAIL_N fail, $SKIP_N skip ($SKIP_MANDATORY_N mandatory, $SKIP_OPTIONAL_N optional); groups failed: $GROUP_FAIL_N, groups degraded-skipped: $GROUP_DEGRADED_N"
